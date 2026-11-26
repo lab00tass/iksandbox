@@ -31,7 +31,7 @@ jobs:
           node-version: 22
 
       - name: Install npm dependencies
-        run: npm install --no-audit --no-fund
+        run: npm install --no-audit --no-fund --legacy-peer-deps
 
       - name: Read project version
         id: meta
