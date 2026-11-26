@@ -51,40 +51,62 @@ export async function tauriDeleteSandbox(sandboxId: string): Promise<void> {
   await tauri.invoke('delete_sandbox_permanently', {sandboxId});
 }
 
-export async function tauriOpenIsolatedWindow(
-  sandboxId: string,
-  overrideUrl?: string
-): Promise<boolean> {
-  const tauri = getTauriInternals();
-  if (!tauri) return false;
-  await tauri.invoke('open_isolated_window', {sandboxId, overrideUrl});
-  return true;
-}
-
-export async function tauriNavigateWindow(sandboxId: string, url: string): Promise<void> {
+export async function tauriSyncEmbeddedWebview(params: {
+  sandboxId: string;
+  url: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  visible: boolean;
+}): Promise<void> {
   const tauri = getTauriInternals();
   if (!tauri) return;
-  await tauri.invoke('navigate_isolated_window', {sandboxId, url});
+  await tauri.invoke('sync_embedded_webview', params);
 }
 
-export async function tauriReloadWindow(sandboxId: string): Promise<void> {
+export async function tauriHideAllEmbeddedWebviews(): Promise<void> {
   const tauri = getTauriInternals();
   if (!tauri) return;
-  await tauri.invoke('reload_isolated_window', {sandboxId});
+  await tauri.invoke('hide_all_embedded_webviews');
 }
 
-export async function tauriAutoFillWindow(
+export async function tauriCloseEmbeddedWebview(sandboxId: string): Promise<void> {
+  const tauri = getTauriInternals();
+  if (!tauri) return;
+  await tauri.invoke('close_embedded_webview', {sandboxId});
+}
+
+export async function tauriNavigateEmbeddedWebview(sandboxId: string, url: string): Promise<void> {
+  const tauri = getTauriInternals();
+  if (!tauri) return;
+  await tauri.invoke('navigate_embedded_webview', {sandboxId, url});
+}
+
+export async function tauriReloadEmbeddedWebview(sandboxId: string): Promise<void> {
+  const tauri = getTauriInternals();
+  if (!tauri) return;
+  await tauri.invoke('reload_embedded_webview', {sandboxId});
+}
+
+export async function tauriGoBackEmbeddedWebview(sandboxId: string): Promise<void> {
+  const tauri = getTauriInternals();
+  if (!tauri) return;
+  await tauri.invoke('go_back_embedded_webview', {sandboxId});
+}
+
+export async function tauriGoForwardEmbeddedWebview(sandboxId: string): Promise<void> {
+  const tauri = getTauriInternals();
+  if (!tauri) return;
+  await tauri.invoke('go_forward_embedded_webview', {sandboxId});
+}
+
+export async function tauriAutoFillEmbeddedWebview(
   sandboxId: string,
   username: string,
   password: string
 ): Promise<void> {
   const tauri = getTauriInternals();
   if (!tauri) return;
-  await tauri.invoke('autofill_isolated_window', {sandboxId, username, password});
-}
-
-export async function tauriCloseIsolatedWindow(sandboxId: string): Promise<void> {
-  const tauri = getTauriInternals();
-  if (!tauri) return;
-  await tauri.invoke('close_isolated_window', {sandboxId});
+  await tauri.invoke('autofill_embedded_webview', {sandboxId, username, password});
 }

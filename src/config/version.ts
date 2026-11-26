@@ -1,3 +1,3 @@
-export const APP_VERSION = '1.0.2';
+export const APP_VERSION = '1.0.3';
 export const APP_NAME = 'SandVault';
 export const DEFAULT_DEMO_URL = 'http://127.0.0.1:3000/demo-portal';

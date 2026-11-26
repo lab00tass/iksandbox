@@ -1,26 +1,37 @@
 mod sandbox_store;
 
 use sandbox_store::{
-    delete_sandbox_dir, get_disk_stats, list_profiles, load_profile, now_millis, sanitize_id,
-    save_profile, validate_http_url, webview_data_dir, SandboxDiskStats, SandboxProfile,
+    delete_sandbox_dir_with_retry, get_disk_stats, list_profiles, load_profile, now_millis,
+    sanitize_id, save_profile, validate_http_url, webview_data_dir, SandboxDiskStats,
+    SandboxProfile,
 };
 use std::path::PathBuf;
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::{
+    webview::WebviewBuilder, window::WindowBuilder, AppHandle, LogicalPosition, LogicalSize,
+    Manager, Position, Rect, Size, WebviewUrl, WindowEvent,
+};
+
+const CHILD_PREFIX: &str = "sbx_wv_";
 
 fn app_data_root(app: &AppHandle) -> Result<PathBuf, String> {
     app.path()
-        .app_data_dir()
+        .app_local_data_dir()
+        .or_else(|_| app.path().app_data_dir())
         .map_err(|e| format!("Unable to resolve app data directory: {}", e))
 }
 
+fn webview_label(sandbox_id: &str) -> String {
+    format!("{}{}", CHILD_PREFIX, sanitize_id(sandbox_id))
+}
+
 #[tauri::command]
-fn list_sandboxes(app: AppHandle) -> Result<Vec<SandboxProfile>, String> {
+async fn list_sandboxes(app: AppHandle) -> Result<Vec<SandboxProfile>, String> {
     let root = app_data_root(&app)?;
     list_profiles(&root)
 }
 
 #[tauri::command]
-fn save_sandbox(app: AppHandle, mut profile: SandboxProfile) -> Result<SandboxProfile, String> {
+async fn save_sandbox(app: AppHandle, mut profile: SandboxProfile) -> Result<SandboxProfile, String> {
     let root = app_data_root(&app)?;
     profile.id = sanitize_id(&profile.id);
     if profile.id.is_empty() {
@@ -41,111 +52,163 @@ fn save_sandbox(app: AppHandle, mut profile: SandboxProfile) -> Result<SandboxPr
 }
 
 #[tauri::command]
-fn delete_sandbox_permanently(app: AppHandle, sandbox_id: String) -> Result<bool, String> {
+async fn delete_sandbox_permanently(app: AppHandle, sandbox_id: String) -> Result<bool, String> {
     let clean_id = sanitize_id(&sandbox_id);
-    let win_label = format!("sandbox_{}", clean_id);
+    let label = webview_label(&clean_id);
 
-    if let Some(existing_win) = app.get_webview_window(&win_label) {
-        let _ = existing_win.close();
+    if let Some(wv) = app.get_webview(&label) {
+        let _ = wv.hide();
+        let _ = wv.close();
     }
 
     let root = app_data_root(&app)?;
-    delete_sandbox_dir(&root, &clean_id)?;
+    tauri::async_runtime::spawn_blocking(move || delete_sandbox_dir_with_retry(&root, &clean_id))
+        .await
+        .map_err(|e| format!("Delete task failed: {}", e))??;
+
     Ok(true)
 }
 
 #[tauri::command]
-fn open_isolated_window(
+async fn sync_embedded_webview(
     app: AppHandle,
     sandbox_id: String,
-    override_url: Option<String>,
-) -> Result<String, String> {
+    url: String,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    visible: bool,
+) -> Result<(), String> {
     let clean_id = sanitize_id(&sandbox_id);
-    let win_label = format!("sandbox_{}", clean_id);
+    let label = webview_label(&clean_id);
 
-    if let Some(existing) = app.get_webview_window(&win_label) {
-        if let Some(u) = override_url {
-            if !u.trim().is_empty() {
-                let valid = validate_http_url(&u)?;
-                let parsed: tauri::Url = valid
-                    .parse()
-                    .map_err(|e| format!("Invalid URL '{}': {}", valid, e))?;
-                let _ = existing.navigate(parsed);
-            }
+    if let Some(existing) = app.get_webview(&label) {
+        if visible && width > 20.0 && height > 20.0 {
+            let _ = existing.set_bounds(Rect {
+                position: Position::Logical(LogicalPosition::new(x, y)),
+                size: Size::Logical(LogicalSize::new(width, height)),
+            });
+            let _ = existing.show();
+        } else {
+            let _ = existing.hide();
         }
-        let _ = existing.set_focus();
-        return Ok(win_label);
+        return Ok(());
     }
 
-    let root = app_data_root(&app)?;
-    let mut profile = load_profile(&root, &clean_id)?;
-    let target = match override_url {
-        Some(u) if !u.trim().is_empty() => validate_http_url(&u)?,
-        _ => validate_http_url(&profile.current_url)?,
-    };
+    if !visible || width <= 20.0 || height <= 20.0 {
+        return Ok(());
+    }
 
+    let main_window = app
+        .get_window("main")
+        .ok_or_else(|| "Main browser window not found".to_string())?;
+
+    let root = app_data_root(&app)?;
+    let profile = load_profile(&root, &clean_id).ok();
+    let target = validate_http_url(&url)?;
     let parsed_url: tauri::Url = target
         .parse()
         .map_err(|e| format!("Invalid target URL '{}': {}", target, e))?;
 
-    // Each sandbox gets its own OS-level WebView2/WKWebView/WebKitGTK data_directory
-    // so cookies, cache, IndexedDB, and storage never mix across sandboxes.
     let isolated_data_dir = webview_data_dir(&root, &clean_id)?;
 
-    let mut builder = WebviewWindowBuilder::new(&app, &win_label, WebviewUrl::External(parsed_url))
-        .title(format!("{} — WebView2 Sandbox", profile.name))
-        .inner_size(1280.0, 840.0)
-        .min_inner_size(640.0, 480.0)
+    let mut builder = WebviewBuilder::new(&label, WebviewUrl::External(parsed_url))
         .data_directory(isolated_data_dir);
 
-    if !profile.user_agent.trim().is_empty() {
-        builder = builder.user_agent(profile.user_agent.trim());
+    if let Some(ref prof) = profile {
+        if !prof.user_agent.trim().is_empty() {
+            builder = builder.user_agent(prof.user_agent.trim());
+        }
     }
 
-    builder
-        .build()
-        .map_err(|e| format!("Failed to open isolated WebView2 window: {}", e))?;
+    main_window
+        .add_child(
+            builder,
+            LogicalPosition::new(x, y),
+            LogicalSize::new(width, height),
+        )
+        .map_err(|e| format!("Failed to attach embedded WebView2 pane: {}", e))?;
 
-    profile.last_active_at = now_millis();
-    profile.is_open_in_workspace = true;
-    let _ = save_profile(&root, &profile);
-
-    Ok(win_label)
+    Ok(())
 }
 
 #[tauri::command]
-fn navigate_isolated_window(app: AppHandle, sandbox_id: String, url: String) -> Result<(), String> {
-    let win_label = format!("sandbox_{}", sanitize_id(&sandbox_id));
+async fn hide_all_embedded_webviews(app: AppHandle) -> Result<(), String> {
+    for (label, wv) in app.webviews() {
+        if label.starts_with(CHILD_PREFIX) {
+            let _ = wv.hide();
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn close_embedded_webview(app: AppHandle, sandbox_id: String) -> Result<(), String> {
+    let label = webview_label(&sandbox_id);
+    if let Some(wv) = app.get_webview(&label) {
+        let _ = wv.hide();
+        wv.close()
+            .map_err(|e| format!("Failed to close embedded webview: {}", e))?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn navigate_embedded_webview(
+    app: AppHandle,
+    sandbox_id: String,
+    url: String,
+) -> Result<(), String> {
+    let label = webview_label(&sandbox_id);
     let valid = validate_http_url(&url)?;
     let parsed: tauri::Url = valid
         .parse()
         .map_err(|e| format!("Invalid URL '{}': {}", valid, e))?;
-    if let Some(win) = app.get_webview_window(&win_label) {
-        win.navigate(parsed)
-            .map_err(|e| format!("Failed to navigate WebView2 window: {}", e))?;
+    if let Some(wv) = app.get_webview(&label) {
+        wv.navigate(parsed)
+            .map_err(|e| format!("Failed to navigate WebView2: {}", e))?;
     }
     Ok(())
 }
 
 #[tauri::command]
-fn reload_isolated_window(app: AppHandle, sandbox_id: String) -> Result<(), String> {
-    let win_label = format!("sandbox_{}", sanitize_id(&sandbox_id));
-    if let Some(win) = app.get_webview_window(&win_label) {
-        win.eval("window.location.reload()")
-            .map_err(|e| format!("Failed to reload WebView2 window: {}", e))?;
+async fn reload_embedded_webview(app: AppHandle, sandbox_id: String) -> Result<(), String> {
+    let label = webview_label(&sandbox_id);
+    if let Some(wv) = app.get_webview(&label) {
+        wv.eval("window.location.reload()")
+            .map_err(|e| format!("Failed to reload WebView2: {}", e))?;
     }
     Ok(())
 }
 
 #[tauri::command]
-fn autofill_isolated_window(
+async fn go_back_embedded_webview(app: AppHandle, sandbox_id: String) -> Result<(), String> {
+    let label = webview_label(&sandbox_id);
+    if let Some(wv) = app.get_webview(&label) {
+        let _ = wv.eval("window.history.back()");
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn go_forward_embedded_webview(app: AppHandle, sandbox_id: String) -> Result<(), String> {
+    let label = webview_label(&sandbox_id);
+    if let Some(wv) = app.get_webview(&label) {
+        let _ = wv.eval("window.history.forward()");
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn autofill_embedded_webview(
     app: AppHandle,
     sandbox_id: String,
     username: String,
     password: String,
 ) -> Result<(), String> {
-    let win_label = format!("sandbox_{}", sanitize_id(&sandbox_id));
-    if let Some(win) = app.get_webview_window(&win_label) {
+    let label = webview_label(&sandbox_id);
+    if let Some(wv) = app.get_webview(&label) {
         let user_json = serde_json::to_string(&username).unwrap_or_else(|_| "\"\"".to_string());
         let pass_json = serde_json::to_string(&password).unwrap_or_else(|_| "\"\"".to_string());
         let script = format!(
@@ -167,25 +230,14 @@ fn autofill_isolated_window(
             user_json = user_json,
             pass_json = pass_json
         );
-        win.eval(&script)
-            .map_err(|e| format!("Failed to run autofill in WebView2: {}", e))?;
+        wv.eval(&script)
+            .map_err(|e| format!("Failed to autofill WebView2: {}", e))?;
     }
     Ok(())
 }
 
 #[tauri::command]
-fn close_isolated_window(app: AppHandle, sandbox_id: String) -> Result<(), String> {
-    let win_label = format!("sandbox_{}", sanitize_id(&sandbox_id));
-    if let Some(existing) = app.get_webview_window(&win_label) {
-        existing
-            .close()
-            .map_err(|e| format!("Failed to close isolated window: {}", e))?;
-    }
-    Ok(())
-}
-
-#[tauri::command]
-fn get_storage_stats(app: AppHandle, sandbox_id: String) -> Result<SandboxDiskStats, String> {
+async fn get_storage_stats(app: AppHandle, sandbox_id: String) -> Result<SandboxDiskStats, String> {
     let root = app_data_root(&app)?;
     get_disk_stats(&root, &sandbox_id)
 }
@@ -193,15 +245,48 @@ fn get_storage_stats(app: AppHandle, sandbox_id: String) -> Result<SandboxDiskSt
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .setup(|app| {
+            let width = 1440.0;
+            let height = 920.0;
+
+            let main_window = WindowBuilder::new(app, "main")
+                .title("SandVault — Isolated Multi-Session Browser")
+                .inner_size(width, height)
+                .min_inner_size(1024.0, 640.0)
+                .build()?;
+
+            main_window.add_child(
+                WebviewBuilder::new("main_ui", WebviewUrl::App("index.html".into())).auto_resize(),
+                LogicalPosition::new(0.0, 0.0),
+                LogicalSize::new(width, height),
+            )?;
+
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if window.label() == "main" {
+                if let WindowEvent::CloseRequested { .. } | WindowEvent::Destroyed = event {
+                    for (label, wv) in window.app_handle().webviews() {
+                        if label.starts_with(CHILD_PREFIX) {
+                            let _ = wv.close();
+                        }
+                    }
+                    window.app_handle().exit(0);
+                }
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             list_sandboxes,
             save_sandbox,
             delete_sandbox_permanently,
-            open_isolated_window,
-            navigate_isolated_window,
-            reload_isolated_window,
-            autofill_isolated_window,
-            close_isolated_window,
+            sync_embedded_webview,
+            hide_all_embedded_webviews,
+            close_embedded_webview,
+            navigate_embedded_webview,
+            reload_embedded_webview,
+            go_back_embedded_webview,
+            go_forward_embedded_webview,
+            autofill_embedded_webview,
             get_storage_stats
         ])
         .run(tauri::generate_context!())

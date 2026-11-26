@@ -1,7 +1,8 @@
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::thread;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -45,12 +46,15 @@ pub fn sanitize_id(raw: &str) -> String {
 
 pub fn validate_http_url(raw: &str) -> Result<String, String> {
     let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok("https://example.com".to_string());
+    }
     if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
         Ok(trimmed.to_string())
-    } else if !trimmed.is_empty() {
-        Ok(format!("https://{}", trimmed))
+    } else if trimmed.starts_with('/') {
+        Ok("https://example.com".to_string())
     } else {
-        Err("Target URL cannot be empty".to_string())
+        Ok(format!("https://{}", trimmed))
     }
 }
 
@@ -92,7 +96,38 @@ pub fn load_profile(base_app_dir: &Path, id: &str) -> Result<SandboxProfile, Str
         .map_err(|e| format!("Invalid profile.json: {}", e))
 }
 
+pub fn seed_initial_if_needed(base_app_dir: &Path) {
+    let root = sandboxes_root(base_app_dir);
+    let flag = root.join(".initialized");
+    if flag.exists() {
+        return;
+    }
+    let _ = fs::create_dir_all(&root);
+    let now = now_millis();
+    let default_ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36".to_string();
+
+    let starter = SandboxProfile {
+        id: "sbx_default_01".to_string(),
+        name: "Account 1".to_string(),
+        target_url: "https://example.com".to_string(),
+        current_url: "https://example.com".to_string(),
+        username: "".to_string(),
+        password: "".to_string(),
+        notes: "Primary permanent sandbox".to_string(),
+        user_agent: default_ua,
+        accent_color: "#2563EB".to_string(),
+        group: "General".to_string(),
+        created_at: now,
+        last_active_at: now,
+        is_open_in_workspace: true,
+    };
+
+    let _ = save_profile(base_app_dir, &starter);
+    let _ = fs::write(flag, "1");
+}
+
 pub fn list_profiles(base_app_dir: &Path) -> Result<Vec<SandboxProfile>, String> {
+    seed_initial_if_needed(base_app_dir);
     let root = sandboxes_root(base_app_dir);
     if !root.exists() {
         return Ok(Vec::new());
@@ -114,11 +149,27 @@ pub fn list_profiles(base_app_dir: &Path) -> Result<Vec<SandboxProfile>, String>
     Ok(list)
 }
 
-pub fn delete_sandbox_dir(base_app_dir: &Path, id: &str) -> Result<(), String> {
+pub fn delete_sandbox_dir_with_retry(base_app_dir: &Path, id: &str) -> Result<(), String> {
     let dir = sandbox_dir(base_app_dir, id)?;
+    if !dir.exists() {
+        return Ok(());
+    }
+    // Wait briefly so WebView2 on Windows releases file handles on webview_data
+    thread::sleep(Duration::from_millis(280));
+    let mut last_err = None;
+    for _ in 0..8 {
+        match fs::remove_dir_all(&dir) {
+            Ok(_) => return Ok(()),
+            Err(e) => {
+                last_err = Some(e);
+                thread::sleep(Duration::from_millis(180));
+            }
+        }
+    }
     if dir.exists() {
-        fs::remove_dir_all(&dir)
-            .map_err(|e| format!("Failed to permanently remove sandbox folder: {}", e))?;
+        if let Some(err) = last_err {
+            return Err(format!("Failed to permanently remove sandbox folder: {}", err));
+        }
     }
     Ok(())
 }

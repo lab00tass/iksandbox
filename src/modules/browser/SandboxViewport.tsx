@@ -1,29 +1,30 @@
-import React, {useEffect, useRef, useState} from 'react';
+import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {
   ArrowLeft,
   ArrowRight,
   Database,
-  ExternalLink,
-  Globe,
   KeyRound,
   Lock,
   RotateCw,
 } from 'lucide-react';
 import type {Translations} from '../../config/i18n';
 import type {SandboxSummary} from '../../types/sandbox';
-import {buildProxyUrl, formatBytes} from '../sandboxes/SandboxApi';
+import {buildProxyUrl} from '../sandboxes/SandboxApi';
 import {
   isTauriRuntime,
-  tauriAutoFillWindow,
-  tauriNavigateWindow,
-  tauriOpenIsolatedWindow,
-  tauriReloadWindow,
+  tauriAutoFillEmbeddedWebview,
+  tauriGoBackEmbeddedWebview,
+  tauriGoForwardEmbeddedWebview,
+  tauriNavigateEmbeddedWebview,
+  tauriReloadEmbeddedWebview,
+  tauriSyncEmbeddedWebview,
 } from '../sandboxes/TauriBridge';
 
 export interface SandboxViewportProps {
   sandbox: SandboxSummary;
   copy: Translations;
   showPaneLabel: boolean;
+  overlayActive: boolean;
   onInspect: (sandboxId: string) => void;
   onUrlUpdated: (sandboxId: string, newUrl: string) => void;
   onRefreshSandboxes: () => void;
@@ -33,11 +34,13 @@ export function SandboxViewport({
   sandbox,
   copy,
   showPaneLabel,
+  overlayActive,
   onInspect,
   onUrlUpdated,
   onRefreshSandboxes,
 }: SandboxViewportProps) {
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const inTauri = isTauriRuntime();
   const initialUrl = sandbox.currentUrl || sandbox.targetUrl;
   const [addressInput, setAddressInput] = useState(initialUrl);
@@ -49,6 +52,44 @@ export function SandboxViewport({
   useEffect(() => {
     setAddressInput(sandbox.currentUrl || sandbox.targetUrl);
   }, [sandbox.currentUrl, sandbox.targetUrl]);
+
+  // Measure DOM container and sync embedded WebView2 inside the single browser window
+  const syncBounds = useCallback(
+    (visibleOverride?: boolean) => {
+      if (!inTauri) return;
+      const el = containerRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      const shouldShow = visibleOverride !== undefined ? visibleOverride : !overlayActive;
+      tauriSyncEmbeddedWebview({
+        sandboxId: sandbox.id,
+        url: addressInput || sandbox.targetUrl,
+        x: Math.round(rect.left),
+        y: Math.round(rect.top),
+        width: Math.round(rect.width),
+        height: Math.round(rect.height),
+        visible: shouldShow && rect.width > 20 && rect.height > 20,
+      }).catch(() => {});
+    },
+    [inTauri, sandbox.id, sandbox.targetUrl, addressInput, overlayActive]
+  );
+
+  useEffect(() => {
+    if (!inTauri) return;
+    const raf = requestAnimationFrame(() => syncBounds());
+    const el = containerRef.current;
+    const observer = el ? new ResizeObserver(() => syncBounds()) : null;
+    if (el && observer) observer.observe(el);
+    const onResize = () => syncBounds();
+    window.addEventListener('resize', onResize);
+
+    return () => {
+      cancelAnimationFrame(raf);
+      if (observer) observer.disconnect();
+      window.removeEventListener('resize', onResize);
+      syncBounds(false);
+    };
+  }, [inTauri, syncBounds]);
 
   useEffect(() => {
     const handleMessage = (ev: MessageEvent) => {
@@ -83,19 +124,16 @@ export function SandboxViewport({
     setAddressInput(normalized);
     onUrlUpdated(sandbox.id, normalized);
 
-    if (!inTauri) {
-      setFrameSrc(buildProxyUrl(sandbox.id, normalized) + `&t=${Date.now()}`);
-    }
-
     if (pushHistory) {
       setHistory((prev) => [...prev.slice(0, historyIdx + 1), normalized]);
       setHistoryIdx((idx) => idx + 1);
     }
 
     if (inTauri) {
-      await tauriOpenIsolatedWindow(sandbox.id, normalized);
-      await tauriNavigateWindow(sandbox.id, normalized);
-      onRefreshSandboxes();
+      await tauriNavigateEmbeddedWebview(sandbox.id, normalized);
+      syncBounds(true);
+    } else {
+      setFrameSrc(buildProxyUrl(sandbox.id, normalized) + `&t=${Date.now()}`);
     }
   };
 
@@ -104,65 +142,57 @@ export function SandboxViewport({
     navigateTo(addressInput, true);
   };
 
-  const handleBack = () => {
+  const handleBack = async () => {
+    if (inTauri) {
+      await tauriGoBackEmbeddedWebview(sandbox.id);
+      return;
+    }
     if (historyIdx <= 0) return;
     const target = history[historyIdx - 1];
     setHistoryIdx(historyIdx - 1);
     setAddressInput(target);
-    if (inTauri) {
-      tauriNavigateWindow(sandbox.id, target);
-    } else {
-      setFrameSrc(buildProxyUrl(sandbox.id, target) + `&t=${Date.now()}`);
-    }
+    setFrameSrc(buildProxyUrl(sandbox.id, target) + `&t=${Date.now()}`);
   };
 
-  const handleForward = () => {
+  const handleForward = async () => {
+    if (inTauri) {
+      await tauriGoForwardEmbeddedWebview(sandbox.id);
+      return;
+    }
     if (historyIdx >= history.length - 1) return;
     const target = history[historyIdx + 1];
     setHistoryIdx(historyIdx + 1);
     setAddressInput(target);
-    if (inTauri) {
-      tauriNavigateWindow(sandbox.id, target);
-    } else {
-      setFrameSrc(buildProxyUrl(sandbox.id, target) + `&t=${Date.now()}`);
-    }
+    setFrameSrc(buildProxyUrl(sandbox.id, target) + `&t=${Date.now()}`);
   };
 
   const handleReload = async () => {
     if (inTauri) {
-      await tauriReloadWindow(sandbox.id);
+      await tauriReloadEmbeddedWebview(sandbox.id);
     } else {
       setFrameSrc(buildProxyUrl(sandbox.id, addressInput || sandbox.targetUrl) + `&t=${Date.now()}`);
     }
   };
 
   const handleAutoFill = async () => {
-    const win = iframeRef.current?.contentWindow;
-    if (win) {
-      win.postMessage(
-        {
-          type: 'SANDVAULT_AUTOFILL',
-          sandboxId: sandbox.id,
-          username: sandbox.username,
-          password: sandbox.password,
-        },
-        '*'
-      );
-    }
     if (inTauri) {
-      await tauriAutoFillWindow(sandbox.id, sandbox.username, sandbox.password);
+      await tauriAutoFillEmbeddedWebview(sandbox.id, sandbox.username, sandbox.password);
+    } else {
+      const win = iframeRef.current?.contentWindow;
+      if (win) {
+        win.postMessage(
+          {
+            type: 'SANDVAULT_AUTOFILL',
+            sandboxId: sandbox.id,
+            username: sandbox.username,
+            password: sandbox.password,
+          },
+          '*'
+        );
+      }
     }
     setAutoFillNotice(true);
     setTimeout(() => setAutoFillNotice(false), 1800);
-  };
-
-  const handleOpenWebView2Window = async () => {
-    if (inTauri) {
-      await tauriOpenIsolatedWindow(sandbox.id, addressInput || sandbox.targetUrl);
-      onRefreshSandboxes();
-    } else {
-      window.open(buildProxyUrl(sandbox.id, addressInput || sandbox.targetUrl), '_blank', 'noopener');
-    }
   };
 
   return (
@@ -175,7 +205,7 @@ export function SandboxViewport({
         <button
           type="button"
           onClick={handleBack}
-          disabled={historyIdx <= 0}
+          disabled={!inTauri && historyIdx <= 0}
           aria-label="Back"
           className="p-1.5 rounded-md text-slate-600 hover:text-slate-900 hover:bg-slate-100 disabled:opacity-35 disabled:pointer-events-none transition-colors shrink-0 cursor-pointer"
         >
@@ -185,7 +215,7 @@ export function SandboxViewport({
         <button
           type="button"
           onClick={handleForward}
-          disabled={historyIdx >= history.length - 1}
+          disabled={!inTauri && historyIdx >= history.length - 1}
           aria-label="Forward"
           className="p-1.5 rounded-md text-slate-600 hover:text-slate-900 hover:bg-slate-100 disabled:opacity-35 disabled:pointer-events-none transition-colors shrink-0 cursor-pointer"
         >
@@ -237,63 +267,21 @@ export function SandboxViewport({
         <button
           type="button"
           onClick={() => onInspect(sandbox.id)}
-          title="Inspect isolated cookies, storage, and cache"
+          title="Inspect isolated sandbox storage"
           className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-xs font-medium text-slate-700 hover:bg-slate-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
         >
           <Database className="w-3.5 h-3.5" />
           <span className="font-mono tabular-nums">{sandbox.cookieCount}</span>
         </button>
-
-        <button
-          type="button"
-          onClick={handleOpenWebView2Window}
-          title="Open in isolated WebView2 window"
-          className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-xs font-medium text-slate-700 hover:bg-slate-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-        >
-          <ExternalLink className="w-3.5 h-3.5" />
-          <span className="hidden lg:inline">WebView2</span>
-        </button>
       </form>
 
-      {/* Viewport Content: Live Native WebView2 Launcher in Tauri .exe OR Isolated Proxy Frame in Web Mode */}
-      {inTauri ? (
-        <div className="flex-1 flex flex-col items-center justify-center p-8 bg-slate-50 text-center">
-          <div className="max-w-md w-full bg-white border border-slate-200 rounded-xl p-6 space-y-4">
-            <div className="w-11 h-11 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center mx-auto">
-              <Globe className="w-5 h-5" />
-            </div>
-            <div className="space-y-1">
-              <h3 className="text-base font-semibold text-slate-900">{sandbox.name}</h3>
-              <p className="text-xs font-mono text-slate-500 break-all">{addressInput}</p>
-            </div>
-            <div className="text-xs text-slate-600 space-y-1">
-              <div>Account: <span className="font-medium text-slate-900">{sandbox.username || 'No username saved'}</span></div>
-              <div className="font-mono tabular-nums text-slate-500">
-                Isolated WebView2 Data: {formatBytes(sandbox.cacheSizeBytes)}
-              </div>
-            </div>
-            <div className="flex items-center justify-center gap-2.5 pt-2">
-              <button
-                type="button"
-                onClick={handleOpenWebView2Window}
-                className="h-9 px-4 rounded-lg bg-blue-600 text-white text-sm font-medium hover:bg-blue-700 transition-colors cursor-pointer"
-              >
-                Open WebView2 Window
-              </button>
-              {(sandbox.username || sandbox.password) && (
-                <button
-                  type="button"
-                  onClick={handleAutoFill}
-                  className="h-9 px-4 rounded-lg bg-slate-100 text-slate-800 text-sm font-medium hover:bg-slate-200 transition-colors cursor-pointer"
-                >
-                  {autoFillNotice ? 'Filled' : copy.autoFill}
-                </button>
-              )}
-            </div>
+      {/* Embedded WebView2 Host Area (Tauri) OR Isolated Proxy Iframe (Web Preview) */}
+      <div ref={containerRef} className="flex-1 relative bg-white overflow-hidden">
+        {inTauri ? (
+          <div className="w-full h-full flex items-center justify-center text-xs text-slate-400">
+            Loading isolated WebView2 session...
           </div>
-        </div>
-      ) : (
-        <div className="flex-1 relative bg-white">
+        ) : (
           <iframe
             ref={iframeRef}
             src={frameSrc}
@@ -301,8 +289,8 @@ export function SandboxViewport({
             sandbox="allow-forms allow-scripts allow-same-origin allow-popups"
             className="w-full h-full border-0 bg-white"
           />
-        </div>
-      )}
+        )}
+      </div>
     </section>
   );
 }

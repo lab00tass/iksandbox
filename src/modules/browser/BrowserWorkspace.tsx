@@ -10,6 +10,7 @@ export interface BrowserWorkspaceProps {
   openSandboxIds: string[];
   activeSandboxId: string | null;
   layoutMode: WorkspaceLayoutMode;
+  overlayActive: boolean;
   copy: Translations;
   onSelectSandbox: (id: string) => void;
   onToggleOpenSandbox: (id: string, open: boolean) => void;
@@ -24,6 +25,7 @@ export function BrowserWorkspace({
   openSandboxIds,
   activeSandboxId,
   layoutMode,
+  overlayActive,
   copy,
   onSelectSandbox,
   onToggleOpenSandbox,
@@ -94,6 +96,7 @@ export function BrowserWorkspace({
           sandbox={sbx}
           copy={copy}
           showPaneLabel={visibleSandboxes.length > 1}
+          overlayActive={overlayActive}
           onInspect={onInspect}
           onUrlUpdated={onUrlUpdated}
           onRefreshSandboxes={onRefreshSandboxes}

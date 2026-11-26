@@ -12,7 +12,12 @@ import {
   updateSandboxApi,
 } from './modules/sandboxes/SandboxApi';
 import {SandboxFormModal} from './modules/sandboxes/SandboxFormModal';
-import {tauriDeleteSandbox, tauriSaveSandbox} from './modules/sandboxes/TauriBridge';
+import {
+  tauriCloseEmbeddedWebview,
+  tauriDeleteSandbox,
+  tauriHideAllEmbeddedWebviews,
+  tauriSaveSandbox,
+} from './modules/sandboxes/TauriBridge';
 import type {
   CreateSandboxInput,
   ModuleId,
@@ -35,6 +40,18 @@ export default function App() {
   const [deletingBusy, setDeletingBusy] = useState(false);
 
   const copy = COPY.en;
+
+  const overlayActive =
+    activeModule !== 'browser-workspace' ||
+    formModalOpen ||
+    Boolean(inspectingSandboxId) ||
+    Boolean(deletingSandbox);
+
+  useEffect(() => {
+    if (overlayActive) {
+      tauriHideAllEmbeddedWebviews().catch(() => {});
+    }
+  }, [overlayActive]);
 
   const loadSandboxes = useCallback(async (syncOpenState = false) => {
     try {
@@ -61,9 +78,12 @@ export default function App() {
     });
     if (open) {
       setActiveSandboxId(id);
-    } else if (activeSandboxId === id) {
-      const remaining = openSandboxIds.filter((item) => item !== id);
-      setActiveSandboxId(remaining[0] || null);
+    } else {
+      await tauriCloseEmbeddedWebview(id);
+      if (activeSandboxId === id) {
+        const remaining = openSandboxIds.filter((item) => item !== id);
+        setActiveSandboxId(remaining[0] || null);
+      }
     }
     const updated = await updateSandboxApi(id, {isOpenInWorkspace: open});
     await tauriSaveSandbox(updated);
@@ -101,7 +121,8 @@ export default function App() {
 
       setOpenSandboxIds((prev) => prev.filter((id) => id !== deletingSandbox.id));
       if (activeSandboxId === deletingSandbox.id) {
-        setActiveSandboxId(null);
+        const remaining = openSandboxIds.filter((id) => id !== deletingSandbox.id);
+        setActiveSandboxId(remaining[0] || null);
       }
       if (inspectingSandboxId === deletingSandbox.id) {
         setInspectingSandboxId(null);
@@ -148,6 +169,7 @@ export default function App() {
             openSandboxIds={openSandboxIds}
             activeSandboxId={activeSandboxId}
             layoutMode={layoutMode}
+            overlayActive={overlayActive}
             copy={copy}
             onSelectSandbox={setActiveSandboxId}
             onToggleOpenSandbox={handleToggleOpenSandbox}
