@@ -1,0 +1,6 @@
+{
+  "name": "SandVault",
+  "description": "Permanent multi-session isolated sandbox browser and credential manager.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

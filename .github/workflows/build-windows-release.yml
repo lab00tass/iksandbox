@@ -1,0 +1,102 @@
+name: Build Windows EXE & Publish Release
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows-exe:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Remove bun lockfiles to avoid lockfile conflicts
+        shell: bash
+        run: |
+          rm -f bun.lock bun.lockb
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install npm dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Read project version
+        id: meta
+        shell: bash
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Detected version: $VERSION"
+
+      - name: Typecheck and build frontend
+        run: |
+          npm run lint
+          npm run build
+
+      - name: Setup Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust dependencies
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Build Tauri Windows EXE installer
+        run: npm run tauri build -- --bundles nsis
+
+      - name: Prepare versioned EXE release artifacts
+        shell: bash
+        run: |
+          VERSION="${{ steps.meta.outputs.version }}"
+          mkdir -p release-artifacts
+
+          NSIS_EXE=$(find src-tauri/target/release/bundle/nsis -maxdepth 1 -name "*.exe" | head -n 1)
+          if [ -z "$NSIS_EXE" ]; then
+            echo "NSIS installer EXE not found"
+            exit 1
+          fi
+          cp "$NSIS_EXE" "release-artifacts/SandVault-v${VERSION}-windows-x64-setup.exe"
+
+          PORTABLE_EXE="src-tauri/target/release/sandvault-desktop.exe"
+          if [ -f "$PORTABLE_EXE" ]; then
+            cp "$PORTABLE_EXE" "release-artifacts/SandVault-v${VERSION}-windows-x64-portable.exe"
+          fi
+
+          ls -lh release-artifacts
+
+      - name: Upload EXE build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: SandVault-v${{ steps.meta.outputs.version }}-windows-x64
+          path: release-artifacts/*.exe
+
+      - name: Publish GitHub Release automatically
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: SandVault ${{ steps.meta.outputs.tag }}
+          body: |
+            Automated Windows EXE build for **SandVault ${{ steps.meta.outputs.tag }}**.
+
+            ### Included Files
+            - `SandVault-v${{ steps.meta.outputs.version }}-windows-x64-setup.exe` — Windows NSIS Installer (uses WebView2)
+            - `SandVault-v${{ steps.meta.outputs.version }}-windows-x64-portable.exe` — Standalone Windows Executable
+          files: release-artifacts/*.exe
+          draft: false
+          prerelease: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

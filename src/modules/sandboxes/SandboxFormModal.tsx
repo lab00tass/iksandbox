@@ -1,0 +1,281 @@
+import React, {useEffect, useState} from 'react';
+import {Eye, EyeOff, Globe} from 'lucide-react';
+import {DEFAULT_DEMO_URL} from '../../config/version';
+import type {CreateSandboxInput, SandboxSummary} from '../../types/sandbox';
+import {isTauriRuntime} from './TauriBridge';
+import {Button} from '../../components/ui/Button';
+import {Modal} from '../../components/ui/Modal';
+
+export interface SandboxFormModalProps {
+  open: boolean;
+  editingSandbox: SandboxSummary | null;
+  title: string;
+  submitLabel: string;
+  cancelLabel: string;
+  onClose: () => void;
+  onSubmit: (input: CreateSandboxInput, editingId?: string) => Promise<void>;
+}
+
+const ACCENT_OPTIONS = ['#2563EB', '#059669', '#D97706', '#7C3AED', '#DC2626', '#0891B2'];
+
+const USER_AGENT_PRESETS = [
+  {
+    label: 'Chrome 131 (Windows)',
+    value:
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+  },
+  {
+    label: 'Safari 18 (macOS)',
+    value:
+      'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15',
+  },
+  {
+    label: 'Firefox 132 (Linux)',
+    value:
+      'Mozilla/5.0 (X11; Linux x86_64; rv:132.0) Gecko/20100101 Firefox/132.0',
+  },
+];
+
+export function SandboxFormModal({
+  open,
+  editingSandbox,
+  title,
+  submitLabel,
+  cancelLabel,
+  onClose,
+  onSubmit,
+}: SandboxFormModalProps) {
+  const defaultNewUrl = isTauriRuntime() ? 'https://example.com' : DEFAULT_DEMO_URL;
+  const [name, setName] = useState('');
+  const [targetUrl, setTargetUrl] = useState(defaultNewUrl);
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [group, setGroup] = useState('General');
+  const [notes, setNotes] = useState('');
+  const [accentColor, setAccentColor] = useState(ACCENT_OPTIONS[0]);
+  const [userAgent, setUserAgent] = useState(USER_AGENT_PRESETS[0].value);
+  const [showPassword, setShowPassword] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (!open) return;
+    if (editingSandbox) {
+      setName(editingSandbox.name);
+      setTargetUrl(editingSandbox.targetUrl);
+      setUsername(editingSandbox.username);
+      setPassword(editingSandbox.password);
+      setGroup(editingSandbox.group || 'General');
+      setNotes(editingSandbox.notes || '');
+      setAccentColor(editingSandbox.accentColor || ACCENT_OPTIONS[0]);
+      setUserAgent(editingSandbox.userAgent || USER_AGENT_PRESETS[0].value);
+    } else {
+      setName('');
+      setTargetUrl(isTauriRuntime() ? 'https://example.com' : DEFAULT_DEMO_URL);
+      setUsername('');
+      setPassword('');
+      setGroup('General');
+      setNotes('');
+      setAccentColor(ACCENT_OPTIONS[0]);
+      setUserAgent(USER_AGENT_PRESETS[0].value);
+    }
+    setShowPassword(false);
+    setError('');
+  }, [open, editingSandbox]);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!name.trim()) {
+      setError('Please enter a profile name for this permanent sandbox.');
+      return;
+    }
+    if (!targetUrl.trim()) {
+      setError('Please enter a target website URL.');
+      return;
+    }
+    setSaving(true);
+    setError('');
+    try {
+      await onSubmit(
+        {
+          name: name.trim(),
+          targetUrl: targetUrl.trim(),
+          username: username.trim(),
+          password,
+          notes: notes.trim(),
+          group: group.trim() || 'General',
+          accentColor,
+          userAgent,
+        },
+        editingSandbox?.id
+      );
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to save sandbox');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Modal open={open} title={title} onClose={onClose} maxWidthClass="max-w-xl">
+      <form onSubmit={handleSubmit} className="space-y-4">
+        {error && (
+          <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/60 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300">
+            {error}
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          <div>
+            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+              Sandbox Profile Name
+            </label>
+            <input
+              type="text"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="e.g. Account 3 — Marketing"
+              className="w-full h-9 px-3 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+              Workspace Group
+            </label>
+            <input
+              type="text"
+              value={group}
+              onChange={(e) => setGroup(e.target.value)}
+              placeholder="Production, Personal, Client..."
+              className="w-full h-9 px-3 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+          </div>
+        </div>
+
+        <div>
+          <div className="flex items-center justify-between mb-1.5">
+            <label className="text-xs font-medium text-slate-700 dark:text-slate-300">
+              Target Website URL
+            </label>
+            {!isTauriRuntime() && (
+              <button
+                type="button"
+                onClick={() => setTargetUrl(DEFAULT_DEMO_URL)}
+                className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+              >
+                <Globe className="w-3 h-3" />
+                Use Built-in Demo Portal
+              </button>
+            )}
+          </div>
+          <input
+            type="text"
+            value={targetUrl}
+            onChange={(e) => setTargetUrl(e.target.value)}
+            placeholder="https://example.com"
+            className="w-full h-9 px-3 text-sm font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+          />
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          <div>
+            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+              Login Email / Username
+            </label>
+            <input
+              type="text"
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+              placeholder="user@company.com"
+              className="w-full h-9 px-3 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+              Password (for Auto-Fill)
+            </label>
+            <div className="relative">
+              <input
+                type={showPassword ? 'text' : 'password'}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="Enter password"
+                className="w-full h-9 pl-3 pr-9 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword((v) => !v)}
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+              >
+                {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          <div>
+            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+              Browser User-Agent Isolation
+            </label>
+            <select
+              value={userAgent}
+              onChange={(e) => setUserAgent(e.target.value)}
+              className="w-full h-9 px-3 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+            >
+              {USER_AGENT_PRESETS.map((preset) => (
+                <option key={preset.label} value={preset.value}>
+                  {preset.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+              Sandbox Identity Color
+            </label>
+            <div className="flex items-center gap-2.5 h-9">
+              {ACCENT_OPTIONS.map((hex) => (
+                <button
+                  key={hex}
+                  type="button"
+                  onClick={() => setAccentColor(hex)}
+                  aria-label={`Select color ${hex}`}
+                  className={`w-6 h-6 rounded-md transition-transform cursor-pointer ${
+                    accentColor === hex ? 'ring-2 ring-offset-2 ring-slate-900 dark:ring-white scale-110' : 'opacity-75 hover:opacity-100'
+                  }`}
+                  style={{backgroundColor: hex}}
+                />
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+            Notes
+          </label>
+          <textarea
+            rows={2}
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+            placeholder="Optional account notes or role details..."
+            className="w-full p-3 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+          />
+        </div>
+
+        <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-200 dark:border-slate-800">
+          <Button variant="secondary" onClick={onClose} disabled={saving}>
+            {cancelLabel}
+          </Button>
+          <Button type="submit" variant="primary" disabled={saving}>
+            {saving ? 'Saving...' : submitLabel}
+          </Button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
