@@ -18,18 +18,12 @@ import {
   tauriHideAllEmbeddedWebviews,
   tauriSaveSandbox,
 } from './modules/sandboxes/TauriBridge';
-import type {
-  CreateSandboxInput,
-  ModuleId,
-  SandboxSummary,
-  WorkspaceLayoutMode,
-} from './types/sandbox';
+import type {CreateSandboxInput, ModuleId, SandboxSummary} from './types/sandbox';
 
 export default function App() {
   const [sandboxes, setSandboxes] = useState<SandboxSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [activeModule, setActiveModule] = useState<ModuleId>('browser-workspace');
-  const [layoutMode, setLayoutMode] = useState<WorkspaceLayoutMode>('single');
   const [openSandboxIds, setOpenSandboxIds] = useState<string[]>([]);
   const [activeSandboxId, setActiveSandboxId] = useState<string | null>(null);
 
@@ -141,24 +135,22 @@ export default function App() {
   }, []);
 
   return (
-    <div className="flex flex-col h-screen w-screen overflow-hidden bg-white text-slate-900">
+    <div className="flex flex-col h-full w-full max-w-full overflow-hidden bg-white text-slate-900">
       <BrowserTopChrome
         sandboxes={sandboxes}
         openSandboxIds={openSandboxIds}
         activeSandboxId={activeSandboxId}
         activeModule={activeModule}
-        layoutMode={layoutMode}
         onSelectTab={setActiveSandboxId}
         onCloseTab={(id) => handleToggleOpenSandbox(id, false)}
         onNewSandbox={() => {
           setEditingSandbox(null);
           setFormModalOpen(true);
         }}
-        onChangeLayout={setLayoutMode}
         onSwitchModule={setActiveModule}
       />
 
-      <main className="flex-1 min-h-0 flex flex-col overflow-hidden">
+      <main className="flex-1 w-full min-w-0 min-h-0 flex flex-col overflow-hidden">
         {loading ? (
           <div className="flex-1 p-6 bg-slate-50">
             <div className="h-full rounded-xl bg-white border border-slate-200 animate-pulse" />
@@ -168,7 +160,6 @@ export default function App() {
             sandboxes={sandboxes}
             openSandboxIds={openSandboxIds}
             activeSandboxId={activeSandboxId}
-            layoutMode={layoutMode}
             overlayActive={overlayActive}
             copy={copy}
             onSelectSandbox={setActiveSandboxId}

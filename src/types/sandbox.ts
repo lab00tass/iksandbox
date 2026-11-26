@@ -72,8 +72,6 @@ export interface CreateSandboxInput {
   group: string;
 }
 
-export type WorkspaceLayoutMode = 'single' | 'split' | 'grid';
-
 export type ModuleId = 'browser-workspace' | 'data-manager';
 
 export type LanguageCode = 'en';

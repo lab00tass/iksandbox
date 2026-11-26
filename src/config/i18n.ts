@@ -8,9 +8,6 @@ export interface Translations {
   newSandbox: string;
   permanentSandboxes: string;
   openWindows: string;
-  layoutSingle: string;
-  layoutSplit: string;
-  layoutGrid: string;
   autoFill: string;
   reload: string;
   inspectData: string;
@@ -51,9 +48,6 @@ export const COPY: Record<LanguageCode, Translations> = {
     newSandbox: 'New Sandbox',
     permanentSandboxes: 'Permanent Sandboxes',
     openWindows: 'Open Windows',
-    layoutSingle: 'Single',
-    layoutSplit: 'Split 2x',
-    layoutGrid: 'Grid 4x',
     autoFill: 'Auto-Fill',
     reload: 'Reload',
     inspectData: 'Inspect',

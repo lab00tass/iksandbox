@@ -1,6 +1,6 @@
 [package]
 name = "sandvault-desktop"
-version = "1.0.3"
+version = "1.0.5"
 description = "Permanent multi-session isolated sandbox browser and credential manager"
 authors = ["SandVault"]
 edition = "2021"

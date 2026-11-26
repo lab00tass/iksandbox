@@ -83,11 +83,25 @@ async fn sync_embedded_webview(
     let clean_id = sanitize_id(&sandbox_id);
     let label = webview_label(&clean_id);
 
+    let main_window = app
+        .get_window("main")
+        .ok_or_else(|| "Main browser window not found".to_string())?;
+
+    let scale = main_window.scale_factor().unwrap_or(1.0);
+    let inner = main_window
+        .inner_size()
+        .map(|s| s.to_logical::<f64>(scale))
+        .unwrap_or_else(|_| LogicalSize::new(width + x, height + y));
+    let clamped_x = x.max(0.0).min((inner.width - 40.0).max(0.0));
+    let clamped_y = y.max(0.0).min((inner.height - 40.0).max(0.0));
+    let clamped_w = width.min((inner.width - clamped_x).max(0.0));
+    let clamped_h = height.min((inner.height - clamped_y).max(0.0));
+
     if let Some(existing) = app.get_webview(&label) {
-        if visible && width > 20.0 && height > 20.0 {
+        if visible && clamped_w > 20.0 && clamped_h > 20.0 {
             let _ = existing.set_bounds(Rect {
-                position: Position::Logical(LogicalPosition::new(x, y)),
-                size: Size::Logical(LogicalSize::new(width, height)),
+                position: Position::Logical(LogicalPosition::new(clamped_x, clamped_y)),
+                size: Size::Logical(LogicalSize::new(clamped_w, clamped_h)),
             });
             let _ = existing.show();
         } else {
@@ -96,13 +110,9 @@ async fn sync_embedded_webview(
         return Ok(());
     }
 
-    if !visible || width <= 20.0 || height <= 20.0 {
+    if !visible || clamped_w <= 20.0 || clamped_h <= 20.0 {
         return Ok(());
     }
-
-    let main_window = app
-        .get_window("main")
-        .ok_or_else(|| "Main browser window not found".to_string())?;
 
     let root = app_data_root(&app)?;
     let profile = load_profile(&root, &clean_id).ok();
@@ -125,8 +135,8 @@ async fn sync_embedded_webview(
     main_window
         .add_child(
             builder,
-            LogicalPosition::new(x, y),
-            LogicalSize::new(width, height),
+            LogicalPosition::new(clamped_x, clamped_y),
+            LogicalSize::new(clamped_w, clamped_h),
         )
         .map_err(|e| format!("Failed to attach embedded WebView2 pane: {}", e))?;
 
@@ -242,23 +252,71 @@ async fn get_storage_stats(app: AppHandle, sandbox_id: String) -> Result<Sandbox
     get_disk_stats(&root, &sandbox_id)
 }
 
+#[tauri::command]
+async fn window_start_drag(app: AppHandle) -> Result<(), String> {
+    if let Some(win) = app.get_window("main") {
+        let _ = win.start_dragging();
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn window_minimize(app: AppHandle) -> Result<(), String> {
+    if let Some(win) = app.get_window("main") {
+        let _ = win.minimize();
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn window_toggle_maximize(app: AppHandle) -> Result<(), String> {
+    if let Some(win) = app.get_window("main") {
+        if win.is_maximized().unwrap_or(false) {
+            let _ = win.unmaximize();
+        } else {
+            let _ = win.maximize();
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn window_close(app: AppHandle) -> Result<(), String> {
+    for (label, wv) in app.webviews() {
+        if label.starts_with(CHILD_PREFIX) {
+            let _ = wv.close();
+        }
+    }
+    app.exit(0);
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
-            let width = 1440.0;
-            let height = 920.0;
+            let width = 1140.0;
+            let height = 720.0;
 
             let main_window = WindowBuilder::new(app, "main")
                 .title("SandVault — Isolated Multi-Session Browser")
                 .inner_size(width, height)
-                .min_inner_size(1024.0, 640.0)
+                .min_inner_size(720.0, 480.0)
+                .decorations(false)
+                .resizable(true)
+                .center()
                 .build()?;
+
+            let scale = main_window.scale_factor().unwrap_or(1.0);
+            let actual = main_window
+                .inner_size()
+                .map(|s| s.to_logical::<f64>(scale))
+                .unwrap_or_else(|_| LogicalSize::new(width, height));
 
             main_window.add_child(
                 WebviewBuilder::new("main_ui", WebviewUrl::App("index.html".into())).auto_resize(),
                 LogicalPosition::new(0.0, 0.0),
-                LogicalSize::new(width, height),
+                LogicalSize::new(actual.width, actual.height),
             )?;
 
             Ok(())
@@ -287,7 +345,11 @@ pub fn run() {
             go_back_embedded_webview,
             go_forward_embedded_webview,
             autofill_embedded_webview,
-            get_storage_stats
+            get_storage_stats,
+            window_start_drag,
+            window_minimize,
+            window_toggle_maximize,
+            window_close
         ])
         .run(tauri::generate_context!())
         .expect("error while running SandVault Tauri application");

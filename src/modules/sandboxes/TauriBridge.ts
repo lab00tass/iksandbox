@@ -110,3 +110,28 @@ export async function tauriAutoFillEmbeddedWebview(
   if (!tauri) return;
   await tauri.invoke('autofill_embedded_webview', {sandboxId, username, password});
 }
+
+export async function tauriWindowStartDrag(): Promise<void> {
+  const tauri = getTauriInternals();
+  if (!tauri) return;
+  await tauri.invoke('window_start_drag');
+}
+
+export async function tauriWindowMinimize(): Promise<void> {
+  const tauri = getTauriInternals();
+  if (!tauri) return;
+  await tauri.invoke('window_minimize');
+}
+
+export async function tauriWindowToggleMaximize(): Promise<void> {
+  const tauri = getTauriInternals();
+  if (!tauri) return;
+  await tauri.invoke('window_toggle_maximize');
+}
+
+export async function tauriWindowClose(): Promise<void> {
+  const tauri = getTauriInternals();
+  if (!tauri) return;
+  await tauri.invoke('window_close');
+}
+

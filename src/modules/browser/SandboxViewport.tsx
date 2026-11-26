@@ -23,7 +23,6 @@ import {
 export interface SandboxViewportProps {
   sandbox: SandboxSummary;
   copy: Translations;
-  showPaneLabel: boolean;
   overlayActive: boolean;
   onInspect: (sandboxId: string) => void;
   onUrlUpdated: (sandboxId: string, newUrl: string) => void;
@@ -33,7 +32,6 @@ export interface SandboxViewportProps {
 export function SandboxViewport({
   sandbox,
   copy,
-  showPaneLabel,
   overlayActive,
   onInspect,
   onUrlUpdated,
@@ -53,7 +51,6 @@ export function SandboxViewport({
     setAddressInput(sandbox.currentUrl || sandbox.targetUrl);
   }, [sandbox.currentUrl, sandbox.targetUrl]);
 
-  // Measure DOM container and sync embedded WebView2 inside the single browser window
   const syncBounds = useCallback(
     (visibleOverride?: boolean) => {
       if (!inTauri) return;
@@ -64,10 +61,10 @@ export function SandboxViewport({
       tauriSyncEmbeddedWebview({
         sandboxId: sandbox.id,
         url: addressInput || sandbox.targetUrl,
-        x: Math.round(rect.left),
-        y: Math.round(rect.top),
-        width: Math.round(rect.width),
-        height: Math.round(rect.height),
+        x: Math.max(0, Math.round(rect.left)),
+        y: Math.max(0, Math.round(rect.top)),
+        width: Math.max(0, Math.floor(rect.width)),
+        height: Math.max(0, Math.floor(rect.height)),
         visible: shouldShow && rect.width > 20 && rect.height > 20,
       }).catch(() => {});
     },
@@ -196,11 +193,11 @@ export function SandboxViewport({
   };
 
   return (
-    <section className="flex flex-col h-full min-h-[380px] bg-white border-slate-200 overflow-hidden">
+    <section className="flex flex-col w-full h-full min-w-0 min-h-0 bg-white overflow-hidden">
       {/* Browser Navigation & Omnibox Toolbar */}
       <form
         onSubmit={handleSubmitUrl}
-        className="h-11 shrink-0 flex items-center gap-1.5 px-3 border-b border-slate-200 bg-white"
+        className="w-full h-11 shrink-0 flex items-center gap-1.5 px-3 border-b border-slate-200 bg-white overflow-hidden"
       >
         <button
           type="button"
@@ -234,21 +231,12 @@ export function SandboxViewport({
         {/* Browser Address Omnibox */}
         <div className="flex-1 flex items-center gap-2 h-8 px-3 rounded-lg bg-slate-100 border border-transparent focus-within:bg-white focus-within:border-blue-500 transition-colors min-w-0">
           <Lock className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-          {showPaneLabel && (
-            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 shrink-0 pr-2 border-r border-slate-300">
-              <span
-                className="w-2 h-2 rounded-xs shrink-0"
-                style={{backgroundColor: sandbox.accentColor}}
-              />
-              <span className="truncate max-w-[110px]">{sandbox.name}</span>
-            </span>
-          )}
           <input
             type="text"
             value={addressInput}
             onChange={(e) => setAddressInput(e.target.value)}
             aria-label="Browser address bar"
-            className="w-full bg-transparent text-xs font-mono text-slate-800 focus:outline-none"
+            className="w-full min-w-0 bg-transparent text-xs font-mono text-slate-800 focus:outline-none"
           />
         </div>
 
@@ -276,7 +264,7 @@ export function SandboxViewport({
       </form>
 
       {/* Embedded WebView2 Host Area (Tauri) OR Isolated Proxy Iframe (Web Preview) */}
-      <div ref={containerRef} className="flex-1 relative bg-white overflow-hidden">
+      <div ref={containerRef} className="flex-1 w-full relative bg-white overflow-hidden">
         {inTauri ? (
           <div className="w-full h-full flex items-center justify-center text-xs text-slate-400">
             Loading isolated WebView2 session...
