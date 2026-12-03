@@ -1,5 +1,5 @@
 import React from 'react';
-import {Database, Minus, Plus, Shield, Square, X} from 'lucide-react';
+import {Database, Minus, Moon, Plus, Shield, Square, X} from 'lucide-react';
 import {APP_VERSION} from '../../config/version';
 import {
   isTauriRuntime,
@@ -14,9 +14,14 @@ export interface BrowserTopChromeProps {
   sandboxes: SandboxSummary[];
   openSandboxIds: string[];
   activeSandboxId: string | null;
+  sleepingSandboxIds: string[];
+  autoSleepMinutes: number;
   activeModule: ModuleId;
   onSelectTab: (id: string) => void;
   onCloseTab: (id: string) => void;
+  onSleepTab: (id: string) => void;
+  onSleepInactiveTabs: () => void;
+  onChangeAutoSleep: (minutes: number) => void;
   onNewSandbox: () => void;
   onSwitchModule: (mode: ModuleId) => void;
 }
@@ -25,26 +30,34 @@ export function BrowserTopChrome({
   sandboxes,
   openSandboxIds,
   activeSandboxId,
+  sleepingSandboxIds,
+  autoSleepMinutes,
   activeModule,
   onSelectTab,
   onCloseTab,
+  onSleepTab,
+  onSleepInactiveTabs,
+  onChangeAutoSleep,
   onNewSandbox,
   onSwitchModule,
 }: BrowserTopChromeProps) {
   const openSandboxes = sandboxes.filter((s) => openSandboxIds.includes(s.id));
+  const awakeInactiveCount = openSandboxes.filter(
+    (s) => s.id !== activeSandboxId && !sleepingSandboxIds.includes(s.id)
+  ).length;
   const inTauri = isTauriRuntime();
 
   const handleBarMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
     if (!inTauri || e.button !== 0) return;
     const target = e.target as HTMLElement;
-    if (target.closest('button, input, a, [data-no-drag="true"]')) return;
+    if (target.closest('button, input, select, a, [data-no-drag="true"]')) return;
     tauriWindowStartDrag().catch(() => {});
   };
 
   const handleBarDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
     if (!inTauri) return;
     const target = e.target as HTMLElement;
-    if (target.closest('button, input, a, [data-no-drag="true"]')) return;
+    if (target.closest('button, input, select, a, [data-no-drag="true"]')) return;
     tauriWindowToggleMaximize().catch(() => {});
   };
 
@@ -74,14 +87,22 @@ export function BrowserTopChrome({
         <div className="flex items-end gap-1 min-w-0">
           {openSandboxes.map((sbx) => {
             const isActive = activeModule === 'browser-workspace' && activeSandboxId === sbx.id;
+            const isSleeping = sleepingSandboxIds.includes(sbx.id);
             return (
               <div
                 key={sbx.id}
                 data-no-drag="true"
-                className={`group flex items-center gap-1.5 h-9 pl-2.5 pr-1.5 rounded-t-lg text-xs transition-colors max-w-[190px] shrink-0 border-t border-x ${
+                title={
+                  isSleeping
+                    ? `${sbx.name} — Sleeping (RAM freed). Click to wake`
+                    : sbx.name
+                }
+                className={`group flex items-center gap-1.5 h-9 pl-2.5 pr-1.5 rounded-t-lg text-xs transition-colors max-w-[205px] shrink-0 border-t border-x ${
                   isActive
                     ? 'bg-white text-slate-900 border-slate-300 font-semibold'
-                    : 'bg-slate-200/60 text-slate-600 border-transparent hover:bg-slate-100/80 hover:text-slate-900'
+                    : isSleeping
+                      ? 'bg-slate-200/40 text-slate-500 border-transparent hover:bg-slate-100/70 hover:text-slate-800'
+                      : 'bg-slate-200/60 text-slate-700 border-transparent hover:bg-slate-100/80 hover:text-slate-900'
                 }`}
               >
                 <button
@@ -92,13 +113,34 @@ export function BrowserTopChrome({
                   }}
                   className="flex items-center gap-1.5 min-w-0 flex-1 text-left cursor-pointer"
                 >
-                  <span
-                    className="w-2.5 h-2.5 rounded-xs shrink-0"
-                    style={{backgroundColor: sbx.accentColor}}
-                    aria-hidden="true"
-                  />
-                  <span className="truncate">{sbx.name}</span>
+                  {isSleeping ? (
+                    <Moon className="w-3 h-3 text-amber-600 shrink-0" aria-hidden="true" />
+                  ) : (
+                    <span
+                      className="w-2.5 h-2.5 rounded-xs shrink-0"
+                      style={{backgroundColor: sbx.accentColor}}
+                      aria-hidden="true"
+                    />
+                  )}
+                  <span className={`truncate ${isSleeping ? 'opacity-75' : ''}`}>
+                    {sbx.name}
+                  </span>
                 </button>
+
+                {!isSleeping && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSleepTab(sbx.id);
+                    }}
+                    title="Sleep tab to free RAM"
+                    aria-label={`Sleep ${sbx.name} tab`}
+                    className="p-0.5 rounded opacity-0 group-hover:opacity-100 hover:bg-slate-200 text-slate-400 hover:text-amber-700 transition-all shrink-0 cursor-pointer"
+                  >
+                    <Moon className="w-3 h-3" />
+                  </button>
+                )}
 
                 <button
                   type="button"
@@ -128,11 +170,43 @@ export function BrowserTopChrome({
         </button>
 
         {/* Empty drag handle space between tabs and right controls */}
-        <div className="flex-1 h-9 min-w-[24px]" />
+        <div className="flex-1 h-9 min-w-[20px]" />
       </div>
 
-      {/* Right: Saved Data Switch + Native Window Controls (Minimize / Maximize / Close) */}
-      <div className={`flex items-center h-full shrink-0 ${inTauri ? 'gap-2' : 'pr-3'}`}>
+      {/* Right: RAM Saver + Saved Data + Native Window Controls */}
+      <div className={`flex items-center h-full shrink-0 ${inTauri ? 'gap-1.5' : 'gap-1.5 pr-3'}`}>
+        <div
+          data-no-drag="true"
+          className="hidden md:flex items-center h-7 bg-white/90 border border-slate-300 rounded-md overflow-hidden shrink-0"
+          title="RAM Saver: Automatically suspend unused tabs to free memory"
+        >
+          {awakeInactiveCount > 0 && (
+            <button
+              type="button"
+              onClick={onSleepInactiveTabs}
+              title={`Sleep ${awakeInactiveCount} unused tab(s) now to free RAM`}
+              className="h-full px-2 flex items-center gap-1 text-[11px] font-medium text-amber-700 hover:bg-amber-50 border-r border-slate-200 transition-colors whitespace-nowrap cursor-pointer"
+            >
+              <Moon className="w-3 h-3" />
+              <span className="font-mono tabular-nums">{awakeInactiveCount}</span>
+            </button>
+          )}
+          <div className="flex items-center h-full px-1.5 gap-1 text-[11px] text-slate-600">
+            <Moon className="w-3 h-3 text-slate-400 shrink-0" />
+            <select
+              value={autoSleepMinutes}
+              onChange={(e) => onChangeAutoSleep(Number(e.target.value))}
+              aria-label="Auto-sleep unused tabs timer"
+              className="bg-transparent text-[11px] font-medium text-slate-700 focus:outline-none cursor-pointer pr-0.5"
+            >
+              <option value={0}>Sleep: Off</option>
+              <option value={1}>Sleep: 1m</option>
+              <option value={5}>Sleep: 5m</option>
+              <option value={15}>Sleep: 15m</option>
+            </select>
+          </div>
+        </div>
+
         <button
           type="button"
           onClick={() =>

@@ -15,6 +15,8 @@ pub struct SandboxProfile {
     pub password: String,
     pub notes: String,
     pub user_agent: String,
+    #[serde(default)]
+    pub proxy_url: String,
     pub accent_color: String,
     pub group: String,
     pub created_at: u64,
@@ -29,7 +31,76 @@ pub struct SandboxDiskStats {
     pub data_directory: String,
     pub disk_bytes: u64,
     pub file_count: u64,
+    pub cookie_count: u64,
+    pub storage_count: u64,
+    pub cache_count: u64,
+    pub cache_bytes: u64,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SandboxCookieRecord {
+    pub id: String,
+    pub name: String,
+    pub value: String,
+    pub domain: String,
+    pub path: String,
+    pub expires_at: Option<i64>,
+    pub http_only: bool,
+    pub secure: bool,
+    pub same_site: String,
+    pub created_at: u64,
+    pub updated_at: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SandboxStorageRecord {
+    pub scope: String,
+    pub origin: String,
+    pub key: String,
+    pub value: String,
+    pub updated_at: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SandboxCacheRecord {
+    pub id: String,
+    pub url: String,
+    pub method: String,
+    pub status: u16,
+    pub content_type: String,
+    pub size_bytes: u64,
+    pub cached_at: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SandboxInspectionPayload {
+    pub profile: SandboxProfile,
+    pub cookies: Vec<SandboxCookieRecord>,
+    pub storage: Vec<SandboxStorageRecord>,
+    pub cache: Vec<SandboxCacheRecord>,
+}
+
+pub const CACHE_DIR_NAMES: &[&str] = &[
+    "Cache",
+    "Code Cache",
+    "GPUCache",
+    "DawnGraphiteCache",
+    "DawnWebGPUCache",
+    "GrShaderCache",
+    "ShaderCache",
+];
+
+pub const STORAGE_DIR_NAMES: &[&str] = &[
+    "Local Storage",
+    "Session Storage",
+    "IndexedDB",
+    "Service Worker",
+    "Shared Dictionary",
+];
 
 pub fn now_millis() -> u64 {
     SystemTime::now()
@@ -58,6 +129,27 @@ pub fn validate_http_url(raw: &str) -> Result<String, String> {
     }
 }
 
+pub fn validate_proxy_url(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(String::new());
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    let normalized = if lower.starts_with("socks5h://") {
+        format!("socks5://{}", &trimmed[10..])
+    } else if lower.starts_with("http://")
+        || lower.starts_with("https://")
+        || lower.starts_with("socks5://")
+    {
+        trimmed.to_string()
+    } else if !trimmed.contains("://") {
+        format!("http://{}", trimmed)
+    } else {
+        return Err("Proxy URL must use http://, https://, or socks5://".to_string());
+    };
+    Ok(normalized)
+}
+
 pub fn sandboxes_root(base_app_dir: &Path) -> PathBuf {
     base_app_dir.join("sandboxes")
 }
@@ -74,6 +166,24 @@ pub fn webview_data_dir(base_app_dir: &Path, id: &str) -> Result<PathBuf, String
     let dir = sandbox_dir(base_app_dir, id)?.join("webview_data");
     fs::create_dir_all(&dir).map_err(|e| format!("Failed to create webview data dir: {}", e))?;
     Ok(dir)
+}
+
+pub fn save_cached_cookie_count(base_app_dir: &Path, id: &str, count: u64) {
+    if let Ok(dir) = sandbox_dir(base_app_dir, id) {
+        let _ = fs::create_dir_all(&dir);
+        let _ = fs::write(dir.join("cookie_count.txt"), count.to_string());
+    }
+}
+
+pub fn load_cached_cookie_count(base_app_dir: &Path, id: &str) -> u64 {
+    if let Ok(dir) = sandbox_dir(base_app_dir, id) {
+        if let Ok(raw) = fs::read_to_string(dir.join("cookie_count.txt")) {
+            if let Ok(val) = raw.trim().parse::<u64>() {
+                return val;
+            }
+        }
+    }
+    0
 }
 
 pub fn save_profile(base_app_dir: &Path, profile: &SandboxProfile) -> Result<SandboxProfile, String> {
@@ -115,6 +225,7 @@ pub fn seed_initial_if_needed(base_app_dir: &Path) {
         password: "".to_string(),
         notes: "Primary permanent sandbox".to_string(),
         user_agent: default_ua,
+        proxy_url: String::new(),
         accent_color: "#2563EB".to_string(),
         group: "General".to_string(),
         created_at: now,
@@ -154,7 +265,6 @@ pub fn delete_sandbox_dir_with_retry(base_app_dir: &Path, id: &str) -> Result<()
     if !dir.exists() {
         return Ok(());
     }
-    // Wait briefly so WebView2 on Windows releases file handles on webview_data
     thread::sleep(Duration::from_millis(280));
     let mut last_err = None;
     for _ in 0..8 {
@@ -193,13 +303,215 @@ fn dir_stats_recursive(path: &Path) -> (u64, u64) {
     (bytes, files)
 }
 
-pub fn get_disk_stats(base_app_dir: &Path, id: &str) -> Result<SandboxDiskStats, String> {
+fn resolve_profile_partition_root(wv_dir: &Path) -> PathBuf {
+    let eb_default = wv_dir.join("EBWebView").join("Default");
+    if eb_default.exists() {
+        return eb_default;
+    }
+    let default_dir = wv_dir.join("Default");
+    if default_dir.exists() {
+        return default_dir;
+    }
+    wv_dir.to_path_buf()
+}
+
+fn format_bytes_human(bytes: u64) -> String {
+    if bytes == 0 {
+        return "0 B".to_string();
+    }
+    let units = ["B", "KB", "MB", "GB"];
+    let mut val = bytes as f64;
+    let mut idx = 0usize;
+    while val >= 1024.0 && idx < units.len() - 1 {
+        val /= 1024.0;
+        idx += 1;
+    }
+    if idx == 0 {
+        format!("{} B", bytes)
+    } else {
+        format!("{:.1} {}", val, units[idx])
+    }
+}
+
+pub fn inspect_partition_files(
+    base_app_dir: &Path,
+    id: &str,
+) -> Result<(Vec<SandboxStorageRecord>, Vec<SandboxCacheRecord>, u64, u64, u64), String> {
+    let wv_dir = webview_data_dir(base_app_dir, id)?;
+    let part_root = resolve_profile_partition_root(&wv_dir);
+    let now = now_millis();
+
+    let mut storage_records = Vec::new();
+    let mut cache_records = Vec::new();
+    let mut storage_count = 0u64;
+    let mut cache_count = 0u64;
+    let mut cache_bytes = 0u64;
+
+    for name in STORAGE_DIR_NAMES {
+        let p = part_root.join(name);
+        if p.exists() {
+            let (bytes, files) = dir_stats_recursive(&p);
+            if files > 0 || bytes > 0 {
+                storage_count += 1;
+                let scope = if *name == "Session Storage" {
+                    "session"
+                } else {
+                    "local"
+                };
+                storage_records.push(SandboxStorageRecord {
+                    scope: scope.to_string(),
+                    origin: "WebView2 Partition".to_string(),
+                    key: (*name).to_string(),
+                    value: format!(
+                        "{} across {} isolated files",
+                        format_bytes_human(bytes),
+                        files
+                    ),
+                    updated_at: now,
+                });
+            }
+        }
+    }
+
+    for name in CACHE_DIR_NAMES {
+        let p = part_root.join(name);
+        if p.exists() {
+            let (bytes, files) = dir_stats_recursive(&p);
+            if files > 0 || bytes > 0 {
+                cache_count += files;
+                cache_bytes += bytes;
+                cache_records.push(SandboxCacheRecord {
+                    id: format!("cache_{}", name.replace(' ', "_").to_lowercase()),
+                    url: p.to_string_lossy().to_string(),
+                    method: "CACHE".to_string(),
+                    status: 200,
+                    content_type: format!("{} ({} files)", name, files),
+                    size_bytes: bytes,
+                    cached_at: now,
+                });
+            }
+        }
+    }
+
+    let network_dir = part_root.join("Network");
+    if network_dir.exists() {
+        let (bytes, files) = dir_stats_recursive(&network_dir);
+        if files > 0 || bytes > 0 {
+            cache_records.push(SandboxCacheRecord {
+                id: "partition_network".to_string(),
+                url: network_dir.to_string_lossy().to_string(),
+                method: "DISK".to_string(),
+                status: 200,
+                content_type: format!("Network / Cookie Store ({} files)", files),
+                size_bytes: bytes,
+                cached_at: now,
+            });
+        }
+    }
+
+    if cache_records.is_empty() {
+        let (total_bytes, total_files) = dir_stats_recursive(&wv_dir);
+        cache_records.push(SandboxCacheRecord {
+            id: sanitize_id(id),
+            url: wv_dir.to_string_lossy().to_string(),
+            method: "DISK".to_string(),
+            status: 200,
+            content_type: format!("WebView2 Partition Directory ({} files)", total_files),
+            size_bytes: total_bytes,
+            cached_at: now,
+        });
+    }
+
+    Ok((
+        storage_records,
+        cache_records,
+        storage_count,
+        cache_count,
+        cache_bytes,
+    ))
+}
+
+pub fn clear_partition_targets_with_retry(
+    base_app_dir: &Path,
+    id: &str,
+    folder_names: &[&str],
+) -> Result<(), String> {
+    let wv_dir = webview_data_dir(base_app_dir, id)?;
+    let candidates = [
+        wv_dir.join("EBWebView").join("Default"),
+        wv_dir.join("Default"),
+        wv_dir.clone(),
+    ];
+
+    thread::sleep(Duration::from_millis(260));
+
+    for base in candidates {
+        if !base.exists() {
+            continue;
+        }
+        for name in folder_names {
+            let target = base.join(name);
+            if !target.exists() {
+                continue;
+            }
+            for _ in 0..8 {
+                if fs::remove_dir_all(&target).is_ok() {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(160));
+            }
+        }
+    }
+
+    Ok(())
+}
+
+pub fn get_disk_stats(
+    base_app_dir: &Path,
+    id: &str,
+    live_cookie_count: Option<u64>,
+) -> Result<SandboxDiskStats, String> {
     let wv_dir = webview_data_dir(base_app_dir, id)?;
     let (disk_bytes, file_count) = dir_stats_recursive(&wv_dir);
+    let part_root = resolve_profile_partition_root(&wv_dir);
+
+    let mut storage_count = 0u64;
+    for name in STORAGE_DIR_NAMES {
+        let p = part_root.join(name);
+        if p.exists() {
+            let (b, f) = dir_stats_recursive(&p);
+            if f > 0 || b > 0 {
+                storage_count += 1;
+            }
+        }
+    }
+
+    let mut cache_count = 0u64;
+    let mut cache_bytes = 0u64;
+    for name in CACHE_DIR_NAMES {
+        let p = part_root.join(name);
+        if p.exists() {
+            let (b, f) = dir_stats_recursive(&p);
+            cache_bytes += b;
+            cache_count += f;
+        }
+    }
+
+    let cookie_count = if let Some(live) = live_cookie_count {
+        save_cached_cookie_count(base_app_dir, id, live);
+        live
+    } else {
+        load_cached_cookie_count(base_app_dir, id)
+    };
+
     Ok(SandboxDiskStats {
         sandbox_id: sanitize_id(id),
         data_directory: wv_dir.to_string_lossy().to_string(),
         disk_bytes,
         file_count,
+        cookie_count,
+        storage_count,
+        cache_count,
+        cache_bytes,
     })
 }

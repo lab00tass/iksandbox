@@ -59,6 +59,18 @@ export function normalizeUrlInput(rawUrl: string): string {
   return `https://${trimmed}`;
 }
 
+export function normalizeProxyInput(rawProxy?: string): string {
+  const trimmed = (rawProxy || '').trim();
+  if (!trimmed) return '';
+  if (/^socks5h:\/\//i.test(trimmed)) {
+    return `socks5://${trimmed.slice(10)}`;
+  }
+  if (/^(https?|socks5):\/\//i.test(trimmed)) {
+    return trimmed;
+  }
+  return `http://${trimmed}`;
+}
+
 export class SandboxStore {
   constructor() {
     ensureDir(DATA_ROOT);
@@ -79,6 +91,7 @@ export class SandboxStore {
         password: 'alpha-pass-2026',
         notes: 'Primary admin credential sandbox for Demo Portal',
         userAgent: DEFAULT_USER_AGENT,
+        proxyUrl: '',
         accentColor: '#2563EB',
         group: 'Production',
         createdAt: now - 3600_000,
@@ -94,6 +107,7 @@ export class SandboxStore {
         password: 'beta-pass-2026',
         notes: 'Secondary reviewer credential sandbox for the exact same site',
         userAgent: DEFAULT_USER_AGENT,
+        proxyUrl: '',
         accentColor: '#059669',
         group: 'Staging',
         createdAt: now - 1800_000,
@@ -172,6 +186,7 @@ export class SandboxStore {
       password: input.password || '',
       notes: (input.notes || '').trim(),
       userAgent: (input.userAgent || '').trim() || DEFAULT_USER_AGENT,
+      proxyUrl: normalizeProxyInput(input.proxyUrl),
       accentColor: input.accentColor || ACCENT_PALETTE[existingCount % ACCENT_PALETTE.length],
       group: (input.group || 'General').trim() || 'General',
       createdAt: now,
@@ -203,6 +218,7 @@ export class SandboxStore {
       ...patch,
       targetUrl: patch.targetUrl !== undefined ? normalizeUrlInput(patch.targetUrl) : existing.targetUrl,
       currentUrl: patch.currentUrl !== undefined ? normalizeUrlInput(patch.currentUrl) : existing.currentUrl,
+      proxyUrl: patch.proxyUrl !== undefined ? normalizeProxyInput(patch.proxyUrl) : existing.proxyUrl || '',
     };
     this.saveProfile(updated);
     return updated;

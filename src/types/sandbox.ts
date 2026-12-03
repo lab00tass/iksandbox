@@ -7,6 +7,7 @@ export interface SandboxProfile {
   password: string;
   notes: string;
   userAgent: string;
+  proxyUrl?: string;
   accentColor: string;
   group: string;
   createdAt: number;
@@ -68,6 +69,7 @@ export interface CreateSandboxInput {
   password: string;
   notes: string;
   userAgent?: string;
+  proxyUrl?: string;
   accentColor?: string;
   group: string;
 }

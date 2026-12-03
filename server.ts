@@ -38,6 +38,7 @@ async function startServer(): Promise<void> {
       password: typeof body.password === 'string' ? body.password : '',
       notes: typeof body.notes === 'string' ? body.notes : '',
       userAgent: typeof body.userAgent === 'string' ? body.userAgent : '',
+      proxyUrl: typeof body.proxyUrl === 'string' ? body.proxyUrl : '',
       accentColor: typeof body.accentColor === 'string' ? body.accentColor : undefined,
       group: typeof body.group === 'string' ? body.group : 'General',
     });

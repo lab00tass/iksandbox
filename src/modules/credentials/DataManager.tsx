@@ -2,6 +2,7 @@ import {useMemo, useState} from 'react';
 import {
   Check,
   Copy,
+  CopyPlus,
   Database,
   Edit3,
   ExternalLink,
@@ -14,7 +15,7 @@ import {
 } from 'lucide-react';
 import type {Translations} from '../../config/i18n';
 import type {SandboxSummary} from '../../types/sandbox';
-import {formatBytes, formatRelativeTime} from '../sandboxes/SandboxApi';
+import {formatBytes, formatProxyDisplay, formatRelativeTime} from '../sandboxes/SandboxApi';
 import {Button} from '../../components/ui/Button';
 import {EmptyState} from '../../components/ui/EmptyState';
 
@@ -24,6 +25,7 @@ export interface DataManagerProps {
   onOpenSandbox: (id: string) => void;
   onInspectSandbox: (id: string) => void;
   onEditSandbox: (sandbox: SandboxSummary) => void;
+  onCloneSandbox: (sandbox: SandboxSummary) => void;
   onRequestDelete: (sandbox: SandboxSummary) => void;
   onNewSandbox: () => void;
 }
@@ -34,6 +36,7 @@ export function DataManager({
   onOpenSandbox,
   onInspectSandbox,
   onEditSandbox,
+  onCloneSandbox,
   onRequestDelete,
   onNewSandbox,
 }: DataManagerProps) {
@@ -211,8 +214,17 @@ export function DataManager({
                         </div>
                       </td>
 
-                      <td className="py-3 px-4 font-mono text-xs text-slate-600 dark:text-slate-300 max-w-[220px] truncate">
-                        {sbx.targetUrl}
+                      <td className="py-3 px-4 font-mono text-xs text-slate-600 dark:text-slate-300 max-w-[220px]">
+                        <div className="truncate">{sbx.targetUrl}</div>
+                        <div
+                          className={`text-[11px] truncate mt-0.5 ${
+                            sbx.proxyUrl
+                              ? 'text-emerald-600 dark:text-emerald-400'
+                              : 'text-slate-400 dark:text-slate-500'
+                          }`}
+                        >
+                          Network: {formatProxyDisplay(sbx.proxyUrl)}
+                        </div>
                       </td>
 
                       <td className="py-3 px-4">
@@ -300,6 +312,14 @@ export function DataManager({
                             title={copy.inspectData}
                           >
                             <Database className="w-3.5 h-3.5" />
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => onCloneSandbox(sbx)}
+                            title="Clone for another account"
+                          >
+                            <CopyPlus className="w-3.5 h-3.5" />
                           </Button>
                           <Button
                             size="sm"

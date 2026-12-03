@@ -2,14 +2,18 @@ import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {
   ArrowLeft,
   ArrowRight,
+  CopyPlus,
   Database,
+  Globe,
   KeyRound,
   Lock,
+  Moon,
+  Play,
   RotateCw,
 } from 'lucide-react';
 import type {Translations} from '../../config/i18n';
 import type {SandboxSummary} from '../../types/sandbox';
-import {buildProxyUrl} from '../sandboxes/SandboxApi';
+import {buildProxyUrl, formatProxyDisplay} from '../sandboxes/SandboxApi';
 import {
   isTauriRuntime,
   tauriAutoFillEmbeddedWebview,
@@ -19,12 +23,18 @@ import {
   tauriReloadEmbeddedWebview,
   tauriSyncEmbeddedWebview,
 } from '../sandboxes/TauriBridge';
+import {Button} from '../../components/ui/Button';
 
 export interface SandboxViewportProps {
   sandbox: SandboxSummary;
   copy: Translations;
   overlayActive: boolean;
+  isSleeping: boolean;
   onInspect: (sandboxId: string) => void;
+  onEditSandbox: (sandbox: SandboxSummary) => void;
+  onCloneSandbox: (sandbox: SandboxSummary) => void;
+  onSleepSandbox: (sandboxId: string) => void;
+  onWakeSandbox: (sandboxId: string) => void;
   onUrlUpdated: (sandboxId: string, newUrl: string) => void;
   onRefreshSandboxes: () => void;
 }
@@ -33,7 +43,12 @@ export function SandboxViewport({
   sandbox,
   copy,
   overlayActive,
+  isSleeping,
   onInspect,
+  onEditSandbox,
+  onCloneSandbox,
+  onSleepSandbox,
+  onWakeSandbox,
   onUrlUpdated,
   onRefreshSandboxes,
 }: SandboxViewportProps) {
@@ -42,10 +57,16 @@ export function SandboxViewport({
   const inTauri = isTauriRuntime();
   const initialUrl = sandbox.currentUrl || sandbox.targetUrl;
   const [addressInput, setAddressInput] = useState(initialUrl);
-  const [history, setHistory] = useState<string[]>([initialUrl]);
-  const [historyIdx, setHistoryIdx] = useState(0);
+  const [navHistory, setNavHistory] = useState<{items: string[]; idx: number}>(() => ({
+    items: [initialUrl],
+    idx: 0,
+  }));
   const [frameSrc, setFrameSrc] = useState(() => buildProxyUrl(sandbox.id, initialUrl));
   const [autoFillNotice, setAutoFillNotice] = useState(false);
+
+  const latestUrlRef = useRef(initialUrl);
+  latestUrlRef.current = addressInput || sandbox.targetUrl;
+  const lastBoundsKeyRef = useRef('');
 
   useEffect(() => {
     setAddressInput(sandbox.currentUrl || sandbox.targetUrl);
@@ -54,39 +75,59 @@ export function SandboxViewport({
   const syncBounds = useCallback(
     (visibleOverride?: boolean) => {
       if (!inTauri) return;
+      if (isSleeping) {
+        lastBoundsKeyRef.current = '';
+        return;
+      }
       const el = containerRef.current;
       if (!el) return;
       const rect = el.getBoundingClientRect();
       const shouldShow = visibleOverride !== undefined ? visibleOverride : !overlayActive;
+      const x = Math.max(0, Math.round(rect.left));
+      const y = Math.max(0, Math.round(rect.top));
+      const width = Math.max(0, Math.floor(rect.width));
+      const height = Math.max(0, Math.floor(rect.height));
+      const visible = shouldShow && width > 20 && height > 20;
+
+      const key = `${sandbox.id}|${x}|${y}|${width}|${height}|${visible}`;
+      if (lastBoundsKeyRef.current === key) return;
+      lastBoundsKeyRef.current = key;
+
       tauriSyncEmbeddedWebview({
         sandboxId: sandbox.id,
-        url: addressInput || sandbox.targetUrl,
-        x: Math.max(0, Math.round(rect.left)),
-        y: Math.max(0, Math.round(rect.top)),
-        width: Math.max(0, Math.floor(rect.width)),
-        height: Math.max(0, Math.floor(rect.height)),
-        visible: shouldShow && rect.width > 20 && rect.height > 20,
-      }).catch(() => {});
+        url: latestUrlRef.current,
+        x,
+        y,
+        width,
+        height,
+        visible,
+      }).catch(() => {
+        lastBoundsKeyRef.current = '';
+      });
     },
-    [inTauri, sandbox.id, sandbox.targetUrl, addressInput, overlayActive]
+    [inTauri, isSleeping, sandbox.id, overlayActive]
   );
 
   useEffect(() => {
-    if (!inTauri) return;
-    const raf = requestAnimationFrame(() => syncBounds());
+    if (!inTauri || isSleeping) return;
+    let rafId = requestAnimationFrame(() => syncBounds());
+    const scheduleSync = () => {
+      cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(() => syncBounds());
+    };
     const el = containerRef.current;
-    const observer = el ? new ResizeObserver(() => syncBounds()) : null;
+    const observer = el ? new ResizeObserver(scheduleSync) : null;
     if (el && observer) observer.observe(el);
-    const onResize = () => syncBounds();
-    window.addEventListener('resize', onResize);
+    window.addEventListener('resize', scheduleSync);
 
     return () => {
-      cancelAnimationFrame(raf);
+      cancelAnimationFrame(rafId);
       if (observer) observer.disconnect();
-      window.removeEventListener('resize', onResize);
+      window.removeEventListener('resize', scheduleSync);
+      lastBoundsKeyRef.current = '';
       syncBounds(false);
     };
-  }, [inTauri, syncBounds]);
+  }, [inTauri, isSleeping, syncBounds]);
 
   useEffect(() => {
     const handleMessage = (ev: MessageEvent) => {
@@ -96,18 +137,17 @@ export function SandboxViewport({
         const nextUrl = ev.data.url;
         setAddressInput(nextUrl);
         onUrlUpdated(sandbox.id, nextUrl);
-        setHistory((prev) => {
-          if (prev[historyIdx] === nextUrl) return prev;
-          const sliced = prev.slice(0, historyIdx + 1);
-          return [...sliced, nextUrl];
+        setNavHistory((prev) => {
+          if (prev.items[prev.idx] === nextUrl) return prev;
+          const sliced = prev.items.slice(0, prev.idx + 1);
+          return {items: [...sliced, nextUrl], idx: sliced.length};
         });
-        setHistoryIdx((idx) => idx + 1);
       }
       onRefreshSandboxes();
     };
     window.addEventListener('message', handleMessage);
     return () => window.removeEventListener('message', handleMessage);
-  }, [sandbox.id, historyIdx, onUrlUpdated, onRefreshSandboxes]);
+  }, [sandbox.id, onUrlUpdated, onRefreshSandboxes]);
 
   const navigateTo = async (rawUrl: string, pushHistory = true) => {
     const trimmed = rawUrl.trim();
@@ -122,8 +162,15 @@ export function SandboxViewport({
     onUrlUpdated(sandbox.id, normalized);
 
     if (pushHistory) {
-      setHistory((prev) => [...prev.slice(0, historyIdx + 1), normalized]);
-      setHistoryIdx((idx) => idx + 1);
+      setNavHistory((prev) => {
+        const sliced = prev.items.slice(0, prev.idx + 1);
+        return {items: [...sliced, normalized], idx: sliced.length};
+      });
+    }
+
+    if (isSleeping) {
+      onWakeSandbox(sandbox.id);
+      return;
     }
 
     if (inTauri) {
@@ -140,30 +187,38 @@ export function SandboxViewport({
   };
 
   const handleBack = async () => {
+    if (isSleeping) return;
     if (inTauri) {
       await tauriGoBackEmbeddedWebview(sandbox.id);
       return;
     }
-    if (historyIdx <= 0) return;
-    const target = history[historyIdx - 1];
-    setHistoryIdx(historyIdx - 1);
+    if (navHistory.idx <= 0) return;
+    const nextIdx = navHistory.idx - 1;
+    const target = navHistory.items[nextIdx];
+    setNavHistory((prev) => ({...prev, idx: nextIdx}));
     setAddressInput(target);
     setFrameSrc(buildProxyUrl(sandbox.id, target) + `&t=${Date.now()}`);
   };
 
   const handleForward = async () => {
+    if (isSleeping) return;
     if (inTauri) {
       await tauriGoForwardEmbeddedWebview(sandbox.id);
       return;
     }
-    if (historyIdx >= history.length - 1) return;
-    const target = history[historyIdx + 1];
-    setHistoryIdx(historyIdx + 1);
+    if (navHistory.idx >= navHistory.items.length - 1) return;
+    const nextIdx = navHistory.idx + 1;
+    const target = navHistory.items[nextIdx];
+    setNavHistory((prev) => ({...prev, idx: nextIdx}));
     setAddressInput(target);
     setFrameSrc(buildProxyUrl(sandbox.id, target) + `&t=${Date.now()}`);
   };
 
   const handleReload = async () => {
+    if (isSleeping) {
+      onWakeSandbox(sandbox.id);
+      return;
+    }
     if (inTauri) {
       await tauriReloadEmbeddedWebview(sandbox.id);
     } else {
@@ -172,6 +227,7 @@ export function SandboxViewport({
   };
 
   const handleAutoFill = async () => {
+    if (isSleeping) return;
     if (inTauri) {
       await tauriAutoFillEmbeddedWebview(sandbox.id, sandbox.username, sandbox.password);
     } else {
@@ -202,7 +258,7 @@ export function SandboxViewport({
         <button
           type="button"
           onClick={handleBack}
-          disabled={!inTauri && historyIdx <= 0}
+          disabled={isSleeping || (!inTauri && navHistory.idx <= 0)}
           aria-label="Back"
           className="p-1.5 rounded-md text-slate-600 hover:text-slate-900 hover:bg-slate-100 disabled:opacity-35 disabled:pointer-events-none transition-colors shrink-0 cursor-pointer"
         >
@@ -212,7 +268,7 @@ export function SandboxViewport({
         <button
           type="button"
           onClick={handleForward}
-          disabled={!inTauri && historyIdx >= history.length - 1}
+          disabled={isSleeping || (!inTauri && navHistory.idx >= navHistory.items.length - 1)}
           aria-label="Forward"
           className="p-1.5 rounded-md text-slate-600 hover:text-slate-900 hover:bg-slate-100 disabled:opacity-35 disabled:pointer-events-none transition-colors shrink-0 cursor-pointer"
         >
@@ -240,7 +296,7 @@ export function SandboxViewport({
           />
         </div>
 
-        {(sandbox.username || sandbox.password) && (
+        {(sandbox.username || sandbox.password) && !isSleeping && (
           <button
             type="button"
             onClick={handleAutoFill}
@@ -249,6 +305,18 @@ export function SandboxViewport({
           >
             <KeyRound className="w-3.5 h-3.5" />
             <span>{autoFillNotice ? 'Filled' : copy.autoFill}</span>
+          </button>
+        )}
+
+        {sandbox.proxyUrl && (
+          <button
+            type="button"
+            onClick={() => onEditSandbox(sandbox)}
+            title={`Isolated Proxy: ${formatProxyDisplay(sandbox.proxyUrl)} (click to change)`}
+            className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-xs font-mono font-medium bg-emerald-50 text-emerald-700 hover:bg-emerald-100 transition-colors whitespace-nowrap max-w-[160px] shrink-0 cursor-pointer"
+          >
+            <Globe className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">{formatProxyDisplay(sandbox.proxyUrl)}</span>
           </button>
         )}
 
@@ -261,11 +329,84 @@ export function SandboxViewport({
           <Database className="w-3.5 h-3.5" />
           <span className="font-mono tabular-nums">{sandbox.cookieCount}</span>
         </button>
+
+        <button
+          type="button"
+          onClick={() => onCloneSandbox(sandbox)}
+          title="Clone this sandbox for another account"
+          aria-label="Clone sandbox"
+          className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-xs font-medium text-slate-700 hover:bg-slate-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+        >
+          <CopyPlus className="w-3.5 h-3.5" />
+          <span className="hidden sm:inline">Clone</span>
+        </button>
+
+        {isSleeping ? (
+          <button
+            type="button"
+            onClick={() => onWakeSandbox(sandbox.id)}
+            title="Wake tab and restore session"
+            className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-xs font-medium bg-blue-600 text-white hover:bg-blue-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Play className="w-3.5 h-3.5" />
+            <span>Wake</span>
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => onSleepSandbox(sandbox.id)}
+            title="Sleep this tab to free RAM (keeps cookies & login saved)"
+            className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-xs font-medium text-amber-700 bg-amber-50 hover:bg-amber-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Moon className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Sleep</span>
+          </button>
+        )}
       </form>
 
-      {/* Embedded WebView2 Host Area (Tauri) OR Isolated Proxy Iframe (Web Preview) */}
+      {/* Sleeping Tab Placeholder OR Embedded WebView2 / Isolated Iframe */}
       <div ref={containerRef} className="flex-1 w-full relative bg-white overflow-hidden">
-        {inTauri ? (
+        {isSleeping ? (
+          <div className="w-full h-full flex items-center justify-center p-6 bg-slate-50">
+            <div className="max-w-md w-full bg-white border border-slate-200 rounded-xl p-6 text-center shadow-xs space-y-4">
+              <div className="w-11 h-11 rounded-xl bg-amber-50 text-amber-600 border border-amber-200 mx-auto flex items-center justify-center">
+                <Moon className="w-5 h-5" />
+              </div>
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-center gap-2">
+                  <span
+                    className="w-2.5 h-2.5 rounded-xs shrink-0"
+                    style={{backgroundColor: sandbox.accentColor}}
+                  />
+                  <h3 className="text-base font-semibold text-slate-900">{sandbox.name}</h3>
+                </div>
+                <p className="text-xs font-medium text-amber-700">
+                  Tab Sleeping — Memory Freed
+                </p>
+                <p className="text-xs text-slate-500 leading-relaxed">
+                  The WebView2 process for this tab was suspended to save RAM. Your{' '}
+                  <span className="font-mono font-medium text-slate-700">
+                    {sandbox.cookieCount}
+                  </span>{' '}
+                  cookies and login session remain permanently saved.
+                </p>
+                <p className="text-[11px] font-mono text-slate-400 truncate pt-1">
+                  {sandbox.currentUrl || sandbox.targetUrl}
+                </p>
+              </div>
+              <div className="pt-1 flex items-center justify-center gap-2.5">
+                <Button variant="primary" onClick={() => onWakeSandbox(sandbox.id)}>
+                  <Play className="w-3.5 h-3.5" />
+                  Wake Tab
+                </Button>
+                <Button variant="secondary" onClick={() => onInspect(sandbox.id)}>
+                  <Database className="w-3.5 h-3.5" />
+                  Inspect Data
+                </Button>
+              </div>
+            </div>
+          </div>
+        ) : inTauri ? (
           <div className="w-full h-full flex items-center justify-center text-xs text-slate-400">
             Loading isolated WebView2 session...
           </div>

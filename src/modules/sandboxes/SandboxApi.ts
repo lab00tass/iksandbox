@@ -6,8 +6,14 @@ import type {
 } from '../../types/sandbox';
 import {
   isTauriRuntime,
+  tauriClearSandboxAllData,
+  tauriClearSandboxCacheOnly,
+  tauriClearSandboxCookies,
+  tauriClearSandboxStorageOnly,
   tauriDeleteSandbox,
+  tauriDeleteSandboxCookie,
   tauriGetStorageStats,
+  tauriInspectSandboxData,
   tauriListSandboxes,
   tauriSaveSandbox,
 } from './TauriBridge';
@@ -23,10 +29,10 @@ export async function fetchSandboxes(): Promise<SandboxSummary[]> {
         const stats = await tauriGetStorageStats(p.id);
         return {
           ...p,
-          cookieCount: stats ? stats.fileCount : 0,
-          localStorageCount: 0,
+          cookieCount: stats ? stats.cookieCount : 0,
+          localStorageCount: stats ? stats.storageCount : 0,
           sessionStorageCount: 0,
-          cacheCount: stats ? stats.fileCount : 0,
+          cacheCount: stats ? stats.cacheCount : 0,
           cacheSizeBytes: stats ? stats.diskBytes : 0,
         };
       })
@@ -47,6 +53,14 @@ export async function createSandboxApi(input: CreateSandboxInput): Promise<Sandb
     const normalizedUrl = /^https?:\/\//i.test(input.targetUrl.trim())
       ? input.targetUrl.trim()
       : `https://${input.targetUrl.trim()}`;
+    const rawProxy = (input.proxyUrl || '').trim();
+    const normalizedProxy = !rawProxy
+      ? ''
+      : /^socks5h:\/\//i.test(rawProxy)
+        ? `socks5://${rawProxy.slice(10)}`
+        : /^(https?|socks5):\/\//i.test(rawProxy)
+          ? rawProxy
+          : `http://${rawProxy}`;
     const profile: SandboxProfile = {
       id,
       name: input.name.trim() || 'New Sandbox',
@@ -56,6 +70,7 @@ export async function createSandboxApi(input: CreateSandboxInput): Promise<Sandb
       password: input.password,
       notes: input.notes.trim(),
       userAgent: input.userAgent?.trim() || DEFAULT_UA,
+      proxyUrl: normalizedProxy,
       accentColor: input.accentColor || '#2563EB',
       group: input.group.trim() || 'General',
       createdAt: now,
@@ -126,28 +141,11 @@ export async function deleteSandboxApi(id: string): Promise<void> {
 
 export async function fetchSandboxDetail(id: string): Promise<SandboxDetail> {
   if (isTauriRuntime()) {
-    const all = await tauriListSandboxes();
-    const profile = all.find((s) => s.id === id);
-    if (!profile) throw new Error('Sandbox not found');
-    const stats = await tauriGetStorageStats(id);
-    return {
-      profile,
-      cookies: [],
-      storage: [],
-      cache: stats
-        ? [
-            {
-              id: stats.sandboxId,
-              url: stats.dataDirectory,
-              method: 'DISK',
-              status: 200,
-              contentType: 'WebView2 Partition Directory',
-              sizeBytes: stats.diskBytes,
-              cachedAt: profile.lastActiveAt,
-            },
-          ]
-        : [],
-    };
+    const inspected = await tauriInspectSandboxData(id);
+    if (!inspected) {
+      throw new Error('Failed to inspect WebView2 sandbox');
+    }
+    return inspected;
   }
 
   const res = await fetch(`/api/sandboxes/${encodeURIComponent(id)}`);
@@ -156,25 +154,52 @@ export async function fetchSandboxDetail(id: string): Promise<SandboxDetail> {
 }
 
 export async function deleteCookieApi(sandboxId: string, cookieId: string): Promise<void> {
-  if (isTauriRuntime()) return;
-  await fetch(`/api/sandboxes/${encodeURIComponent(sandboxId)}/cookies/${encodeURIComponent(cookieId)}`, {
-    method: 'DELETE',
-  });
+  if (isTauriRuntime()) {
+    await tauriDeleteSandboxCookie(sandboxId, cookieId);
+    return;
+  }
+  await fetch(
+    `/api/sandboxes/${encodeURIComponent(sandboxId)}/cookies/${encodeURIComponent(cookieId)}`,
+    {
+      method: 'DELETE',
+    }
+  );
 }
 
 export async function clearCookiesApi(sandboxId: string): Promise<void> {
-  if (isTauriRuntime()) return;
+  if (isTauriRuntime()) {
+    await tauriClearSandboxCookies(sandboxId);
+    return;
+  }
   await fetch(`/api/sandboxes/${encodeURIComponent(sandboxId)}/cookies`, {method: 'DELETE'});
 }
 
 export async function clearStorageApi(sandboxId: string): Promise<void> {
-  if (isTauriRuntime()) return;
+  if (isTauriRuntime()) {
+    await tauriClearSandboxStorageOnly(sandboxId);
+    return;
+  }
   await fetch(`/api/sandboxes/${encodeURIComponent(sandboxId)}/storage`, {method: 'DELETE'});
 }
 
 export async function clearCacheApi(sandboxId: string): Promise<void> {
-  if (isTauriRuntime()) return;
+  if (isTauriRuntime()) {
+    await tauriClearSandboxCacheOnly(sandboxId);
+    return;
+  }
   await fetch(`/api/sandboxes/${encodeURIComponent(sandboxId)}/cache`, {method: 'DELETE'});
+}
+
+export async function clearAllBrowsingDataApi(sandboxId: string): Promise<void> {
+  if (isTauriRuntime()) {
+    await tauriClearSandboxAllData(sandboxId);
+    return;
+  }
+  await Promise.all([
+    clearCookiesApi(sandboxId),
+    clearStorageApi(sandboxId),
+    clearCacheApi(sandboxId),
+  ]);
 }
 
 export function buildProxyUrl(sandboxId: string, targetUrl: string): string {
@@ -195,4 +220,16 @@ export function formatRelativeTime(timestamp: number): string {
   if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
   if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
   return new Date(timestamp).toLocaleDateString();
+}
+
+export function formatProxyDisplay(proxyUrl?: string): string {
+  const raw = (proxyUrl || '').trim();
+  if (!raw) return 'Direct';
+  try {
+    const parsed = new URL(raw);
+    const scheme = parsed.protocol.replace(':', '');
+    return `${scheme}://${parsed.host}`;
+  } catch {
+    return raw.replace(/\/\/[^/@]+@/, '//');
+  }
 }

@@ -33,6 +33,7 @@ export interface Translations {
   saveChanges: string;
   createSandbox: string;
   editSandbox: string;
+  cloneSandbox: string;
   emptySandboxesTitle: string;
   emptySandboxesDesc: string;
   noOpenWindowsTitle: string;
@@ -74,6 +75,7 @@ export const COPY: Record<LanguageCode, Translations> = {
     saveChanges: 'Save Changes',
     createSandbox: 'Create Sandbox',
     editSandbox: 'Edit Sandbox',
+    cloneSandbox: 'Clone Sandbox',
     emptySandboxesTitle: 'No permanent sandboxes yet',
     emptySandboxesDesc:
       'Create an isolated sandbox with website credentials. Each sandbox keeps its own permanent cookies and cache.',

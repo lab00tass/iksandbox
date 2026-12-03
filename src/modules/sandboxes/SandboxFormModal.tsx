@@ -1,5 +1,5 @@
-import React, {useEffect, useState} from 'react';
-import {Eye, EyeOff, Globe} from 'lucide-react';
+import React, {useEffect, useRef, useState} from 'react';
+import {CopyPlus, Eye, EyeOff, Globe} from 'lucide-react';
 import {DEFAULT_DEMO_URL} from '../../config/version';
 import type {CreateSandboxInput, SandboxSummary} from '../../types/sandbox';
 import {isTauriRuntime} from './TauriBridge';
@@ -9,6 +9,8 @@ import {Modal} from '../../components/ui/Modal';
 export interface SandboxFormModalProps {
   open: boolean;
   editingSandbox: SandboxSummary | null;
+  cloningSandbox?: SandboxSummary | null;
+  existingNames?: string[];
   title: string;
   submitLabel: string;
   cancelLabel: string;
@@ -36,9 +38,39 @@ const USER_AGENT_PRESETS = [
   },
 ];
 
+function suggestCloneName(sourceName: string, existingNames: string[]): string {
+  const taken = new Set(existingNames.map((n) => n.trim().toLowerCase()));
+  const trimmed = sourceName.trim() || 'Account 1';
+
+  // If name ends with a number (e.g., "Account 1" -> "Account 2", "Account 3")
+  const trailingNumMatch = trimmed.match(/^(.*?)(\d+)$/);
+  if (trailingNumMatch) {
+    const prefix = trailingNumMatch[1];
+    let n = Number(trailingNumMatch[2]) + 1;
+    while (taken.has(`${prefix}${n}`.trim().toLowerCase())) {
+      n += 1;
+    }
+    return `${prefix}${n}`;
+  }
+
+  let idx = 2;
+  while (taken.has(`${trimmed} (${idx})`.toLowerCase())) {
+    idx += 1;
+  }
+  return `${trimmed} (${idx})`;
+}
+
+function pickNextAccentColor(sourceColor?: string): string {
+  if (!sourceColor) return ACCENT_OPTIONS[0];
+  const idx = ACCENT_OPTIONS.findIndex((c) => c.toLowerCase() === sourceColor.toLowerCase());
+  return idx >= 0 ? ACCENT_OPTIONS[(idx + 1) % ACCENT_OPTIONS.length] : ACCENT_OPTIONS[1];
+}
+
 export function SandboxFormModal({
   open,
   editingSandbox,
+  cloningSandbox = null,
+  existingNames = [],
   title,
   submitLabel,
   cancelLabel,
@@ -46,6 +78,9 @@ export function SandboxFormModal({
   onSubmit,
 }: SandboxFormModalProps) {
   const defaultNewUrl = isTauriRuntime() ? 'https://example.com' : DEFAULT_DEMO_URL;
+  const usernameInputRef = useRef<HTMLInputElement | null>(null);
+  const existingNamesRef = useRef<string[]>(existingNames);
+  existingNamesRef.current = existingNames;
   const [name, setName] = useState('');
   const [targetUrl, setTargetUrl] = useState(defaultNewUrl);
   const [username, setUsername] = useState('');
@@ -54,6 +89,7 @@ export function SandboxFormModal({
   const [notes, setNotes] = useState('');
   const [accentColor, setAccentColor] = useState(ACCENT_OPTIONS[0]);
   const [userAgent, setUserAgent] = useState(USER_AGENT_PRESETS[0].value);
+  const [proxyUrl, setProxyUrl] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -69,6 +105,18 @@ export function SandboxFormModal({
       setNotes(editingSandbox.notes || '');
       setAccentColor(editingSandbox.accentColor || ACCENT_OPTIONS[0]);
       setUserAgent(editingSandbox.userAgent || USER_AGENT_PRESETS[0].value);
+      setProxyUrl(editingSandbox.proxyUrl || '');
+    } else if (cloningSandbox) {
+      setName(suggestCloneName(cloningSandbox.name, existingNamesRef.current));
+      setTargetUrl(cloningSandbox.targetUrl);
+      setUsername('');
+      setPassword('');
+      setGroup(cloningSandbox.group || 'General');
+      setNotes(cloningSandbox.notes || '');
+      setAccentColor(pickNextAccentColor(cloningSandbox.accentColor));
+      setUserAgent(cloningSandbox.userAgent || USER_AGENT_PRESETS[0].value);
+      setProxyUrl(cloningSandbox.proxyUrl || '');
+      setTimeout(() => usernameInputRef.current?.focus(), 40);
     } else {
       setName('');
       setTargetUrl(isTauriRuntime() ? 'https://example.com' : DEFAULT_DEMO_URL);
@@ -78,10 +126,11 @@ export function SandboxFormModal({
       setNotes('');
       setAccentColor(ACCENT_OPTIONS[0]);
       setUserAgent(USER_AGENT_PRESETS[0].value);
+      setProxyUrl('');
     }
     setShowPassword(false);
     setError('');
-  }, [open, editingSandbox]);
+  }, [open, editingSandbox, cloningSandbox]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -91,6 +140,15 @@ export function SandboxFormModal({
     }
     if (!targetUrl.trim()) {
       setError('Please enter a target website URL.');
+      return;
+    }
+    const trimmedProxy = proxyUrl.trim();
+    if (
+      trimmedProxy &&
+      trimmedProxy.includes('://') &&
+      !/^(http|https|socks5|socks5h):\/\//i.test(trimmedProxy)
+    ) {
+      setError('Proxy URL must use http://, https://, or socks5://');
       return;
     }
     setSaving(true);
@@ -106,6 +164,7 @@ export function SandboxFormModal({
           group: group.trim() || 'General',
           accentColor,
           userAgent,
+          proxyUrl: trimmedProxy,
         },
         editingSandbox?.id
       );
@@ -120,6 +179,15 @@ export function SandboxFormModal({
   return (
     <Modal open={open} title={title} onClose={onClose} maxWidthClass="max-w-xl">
       <form onSubmit={handleSubmit} className="space-y-4">
+        {cloningSandbox && !editingSandbox && (
+          <div className="flex items-start gap-2.5 p-3 rounded-lg bg-blue-50 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-900 text-xs text-blue-800 dark:text-blue-200">
+            <CopyPlus className="w-4 h-4 shrink-0 mt-0.5 text-blue-600 dark:text-blue-400" />
+            <span>
+              Cloned URL, User-Agent, and Proxy from <strong>{cloningSandbox.name}</strong> into a fresh isolated cookie partition. Enter the new account credentials below.
+            </span>
+          </div>
+        )}
+
         {error && (
           <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/60 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300">
             {error}
@@ -184,6 +252,7 @@ export function SandboxFormModal({
               Login Email / Username
             </label>
             <input
+              ref={usernameInputRef}
               type="text"
               value={username}
               onChange={(e) => setUsername(e.target.value)}
@@ -252,6 +321,33 @@ export function SandboxFormModal({
               ))}
             </div>
           </div>
+        </div>
+
+        <div>
+          <div className="flex items-center justify-between mb-1.5">
+            <label className="text-xs font-medium text-slate-700 dark:text-slate-300">
+              IP Isolation Proxy (HTTP / SOCKS5)
+            </label>
+            {proxyUrl && (
+              <button
+                type="button"
+                onClick={() => setProxyUrl('')}
+                className="text-xs text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
+              >
+                Use Direct IP
+              </button>
+            )}
+          </div>
+          <input
+            type="text"
+            value={proxyUrl}
+            onChange={(e) => setProxyUrl(e.target.value)}
+            placeholder="Optional — e.g. socks5://127.0.0.1:1080 or http://user:pass@host:8080"
+            className="w-full h-9 px-3 text-sm font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+          />
+          <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+            Routes this sandbox&apos;s WebView2 network traffic through an isolated proxy endpoint. Leave blank for direct connection.
+          </p>
         </div>
 
         <div>

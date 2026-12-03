@@ -9,11 +9,16 @@ export interface BrowserWorkspaceProps {
   sandboxes: SandboxSummary[];
   openSandboxIds: string[];
   activeSandboxId: string | null;
+  sleepingSandboxIds: string[];
   overlayActive: boolean;
   copy: Translations;
   onSelectSandbox: (id: string) => void;
   onToggleOpenSandbox: (id: string, open: boolean) => void;
   onInspect: (id: string) => void;
+  onEditSandbox: (sandbox: SandboxSummary) => void;
+  onCloneSandbox: (sandbox: SandboxSummary) => void;
+  onSleepSandbox: (id: string) => void;
+  onWakeSandbox: (id: string) => void;
   onNewSandbox: () => void;
   onUrlUpdated: (id: string, newUrl: string) => void;
   onRefreshSandboxes: () => void;
@@ -23,11 +28,16 @@ export function BrowserWorkspace({
   sandboxes,
   openSandboxIds,
   activeSandboxId,
+  sleepingSandboxIds,
   overlayActive,
   copy,
   onSelectSandbox,
   onToggleOpenSandbox,
   onInspect,
+  onEditSandbox,
+  onCloneSandbox,
+  onSleepSandbox,
+  onWakeSandbox,
   onNewSandbox,
   onUrlUpdated,
   onRefreshSandboxes,
@@ -73,7 +83,12 @@ export function BrowserWorkspace({
         sandbox={activeSandbox}
         copy={copy}
         overlayActive={overlayActive}
+        isSleeping={sleepingSandboxIds.includes(activeSandbox.id)}
         onInspect={onInspect}
+        onEditSandbox={onEditSandbox}
+        onCloneSandbox={onCloneSandbox}
+        onSleepSandbox={onSleepSandbox}
+        onWakeSandbox={onWakeSandbox}
         onUrlUpdated={onUrlUpdated}
         onRefreshSandboxes={onRefreshSandboxes}
       />

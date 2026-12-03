@@ -1,10 +1,14 @@
-import type {SandboxProfile} from '../../types/sandbox';
+import type {SandboxDetail, SandboxProfile} from '../../types/sandbox';
 
 export interface TauriDiskStats {
   sandboxId: string;
   dataDirectory: string;
   diskBytes: number;
   fileCount: number;
+  cookieCount: number;
+  storageCount: number;
+  cacheCount: number;
+  cacheBytes: number;
 }
 
 interface TauriInternals {
@@ -51,6 +55,45 @@ export async function tauriDeleteSandbox(sandboxId: string): Promise<void> {
   await tauri.invoke('delete_sandbox_permanently', {sandboxId});
 }
 
+export async function tauriInspectSandboxData(sandboxId: string): Promise<SandboxDetail | null> {
+  const tauri = getTauriInternals();
+  if (!tauri) return null;
+  return tauri.invoke<SandboxDetail>('inspect_sandbox_data', {sandboxId});
+}
+
+export async function tauriDeleteSandboxCookie(
+  sandboxId: string,
+  cookieId: string
+): Promise<boolean> {
+  const tauri = getTauriInternals();
+  if (!tauri) return false;
+  return tauri.invoke<boolean>('delete_sandbox_cookie', {sandboxId, cookieId});
+}
+
+export async function tauriClearSandboxCookies(sandboxId: string): Promise<number> {
+  const tauri = getTauriInternals();
+  if (!tauri) return 0;
+  return tauri.invoke<number>('clear_sandbox_cookies', {sandboxId});
+}
+
+export async function tauriClearSandboxStorageOnly(sandboxId: string): Promise<boolean> {
+  const tauri = getTauriInternals();
+  if (!tauri) return false;
+  return tauri.invoke<boolean>('clear_sandbox_storage_only', {sandboxId});
+}
+
+export async function tauriClearSandboxCacheOnly(sandboxId: string): Promise<boolean> {
+  const tauri = getTauriInternals();
+  if (!tauri) return false;
+  return tauri.invoke<boolean>('clear_sandbox_cache_only', {sandboxId});
+}
+
+export async function tauriClearSandboxAllData(sandboxId: string): Promise<boolean> {
+  const tauri = getTauriInternals();
+  if (!tauri) return false;
+  return tauri.invoke<boolean>('clear_sandbox_all_data', {sandboxId});
+}
+
 export async function tauriSyncEmbeddedWebview(params: {
   sandboxId: string;
   url: string;
@@ -75,6 +118,18 @@ export async function tauriCloseEmbeddedWebview(sandboxId: string): Promise<void
   const tauri = getTauriInternals();
   if (!tauri) return;
   await tauri.invoke('close_embedded_webview', {sandboxId});
+}
+
+export async function tauriSuspendEmbeddedWebview(sandboxId: string): Promise<string | null> {
+  const tauri = getTauriInternals();
+  if (!tauri) return null;
+  return tauri.invoke<string | null>('suspend_embedded_webview', {sandboxId});
+}
+
+export async function tauriListAwakeWebviews(): Promise<string[]> {
+  const tauri = getTauriInternals();
+  if (!tauri) return [];
+  return tauri.invoke<string[]>('list_awake_webviews');
 }
 
 export async function tauriNavigateEmbeddedWebview(sandboxId: string, url: string): Promise<void> {
@@ -134,4 +189,3 @@ export async function tauriWindowClose(): Promise<void> {
   if (!tauri) return;
   await tauri.invoke('window_close');
 }
-

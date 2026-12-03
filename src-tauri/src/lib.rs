@@ -1,9 +1,10 @@
+mod inspector;
 mod sandbox_store;
 
 use sandbox_store::{
-    delete_sandbox_dir_with_retry, get_disk_stats, list_profiles, load_profile, now_millis,
-    sanitize_id, save_profile, validate_http_url, webview_data_dir, SandboxDiskStats,
-    SandboxProfile,
+    delete_sandbox_dir_with_retry, list_profiles, load_profile, now_millis, sanitize_id,
+    save_cached_cookie_count, save_profile, validate_http_url, validate_proxy_url,
+    webview_data_dir, SandboxProfile,
 };
 use std::path::PathBuf;
 use tauri::{
@@ -11,23 +12,25 @@ use tauri::{
     Manager, Position, Rect, Size, WebviewUrl, WindowEvent,
 };
 
-const CHILD_PREFIX: &str = "sbx_wv_";
+pub(crate) const CHILD_PREFIX: &str = "sbx_wv_";
 
-fn app_data_root(app: &AppHandle) -> Result<PathBuf, String> {
+pub(crate) fn app_data_root(app: &AppHandle) -> Result<PathBuf, String> {
     app.path()
         .app_local_data_dir()
         .or_else(|_| app.path().app_data_dir())
         .map_err(|e| format!("Unable to resolve app data directory: {}", e))
 }
 
-fn webview_label(sandbox_id: &str) -> String {
+pub(crate) fn webview_label(sandbox_id: &str) -> String {
     format!("{}{}", CHILD_PREFIX, sanitize_id(sandbox_id))
 }
 
 #[tauri::command]
 async fn list_sandboxes(app: AppHandle) -> Result<Vec<SandboxProfile>, String> {
     let root = app_data_root(&app)?;
-    list_profiles(&root)
+    tauri::async_runtime::spawn_blocking(move || list_profiles(&root))
+        .await
+        .map_err(|e| format!("List sandboxes failed: {}", e))?
 }
 
 #[tauri::command]
@@ -43,12 +46,33 @@ async fn save_sandbox(app: AppHandle, mut profile: SandboxProfile) -> Result<San
     } else {
         profile.current_url = validate_http_url(&profile.current_url)?;
     }
+    profile.proxy_url = validate_proxy_url(&profile.proxy_url)?;
+    if !profile.proxy_url.is_empty() {
+        let _: tauri::Url = profile
+            .proxy_url
+            .parse()
+            .map_err(|e| format!("Invalid proxy URL '{}': {}", profile.proxy_url, e))?;
+    }
     if profile.created_at == 0 {
         profile.created_at = now_millis();
     }
     profile.last_active_at = now_millis();
 
-    save_profile(&root, &profile)
+    let needs_recreate = load_profile(&root, &profile.id)
+        .map(|prev| prev.proxy_url != profile.proxy_url || prev.user_agent != profile.user_agent)
+        .unwrap_or(false);
+
+    let saved = save_profile(&root, &profile)?;
+
+    if needs_recreate {
+        let label = webview_label(&saved.id);
+        if let Some(wv) = app.get_webview(&label) {
+            let _ = wv.hide();
+            let _ = wv.close();
+        }
+    }
+
+    Ok(saved)
 }
 
 #[tauri::command]
@@ -130,6 +154,11 @@ async fn sync_embedded_webview(
         if !prof.user_agent.trim().is_empty() {
             builder = builder.user_agent(prof.user_agent.trim());
         }
+        if !prof.proxy_url.trim().is_empty() {
+            if let Ok(proxy_parsed) = prof.proxy_url.trim().parse::<tauri::Url>() {
+                builder = builder.proxy_url(proxy_parsed);
+            }
+        }
     }
 
     main_window
@@ -155,13 +184,63 @@ async fn hide_all_embedded_webviews(app: AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 async fn close_embedded_webview(app: AppHandle, sandbox_id: String) -> Result<(), String> {
-    let label = webview_label(&sandbox_id);
+    let clean_id = sanitize_id(&sandbox_id);
+    let label = webview_label(&clean_id);
     if let Some(wv) = app.get_webview(&label) {
+        if let Ok(cookies) = wv.cookies() {
+            if let Ok(root) = app_data_root(&app) {
+                save_cached_cookie_count(&root, &clean_id, cookies.len() as u64);
+            }
+        }
         let _ = wv.hide();
         wv.close()
             .map_err(|e| format!("Failed to close embedded webview: {}", e))?;
     }
     Ok(())
+}
+
+#[tauri::command]
+async fn suspend_embedded_webview(
+    app: AppHandle,
+    sandbox_id: String,
+) -> Result<Option<String>, String> {
+    let clean_id = sanitize_id(&sandbox_id);
+    let label = webview_label(&clean_id);
+    let mut captured_url: Option<String> = None;
+
+    if let Some(wv) = app.get_webview(&label) {
+        if let Ok(root) = app_data_root(&app) {
+            if let Ok(cookies) = wv.cookies() {
+                save_cached_cookie_count(&root, &clean_id, cookies.len() as u64);
+            }
+            if let Ok(live_url) = wv.url() {
+                let url_str = live_url.to_string();
+                if url_str.starts_with("http://") || url_str.starts_with("https://") {
+                    captured_url = Some(url_str.clone());
+                    if let Ok(mut prof) = load_profile(&root, &clean_id) {
+                        prof.current_url = url_str;
+                        prof.last_active_at = now_millis();
+                        let _ = save_profile(&root, &prof);
+                    }
+                }
+            }
+        }
+        let _ = wv.hide();
+        wv.close()
+            .map_err(|e| format!("Failed to suspend embedded webview: {}", e))?;
+    }
+
+    Ok(captured_url)
+}
+
+#[tauri::command]
+async fn list_awake_webviews(app: AppHandle) -> Result<Vec<String>, String> {
+    let ids = app
+        .webviews()
+        .keys()
+        .filter_map(|label| label.strip_prefix(CHILD_PREFIX).map(|id| id.to_string()))
+        .collect();
+    Ok(ids)
 }
 
 #[tauri::command]
@@ -244,12 +323,6 @@ async fn autofill_embedded_webview(
             .map_err(|e| format!("Failed to autofill WebView2: {}", e))?;
     }
     Ok(())
-}
-
-#[tauri::command]
-async fn get_storage_stats(app: AppHandle, sandbox_id: String) -> Result<SandboxDiskStats, String> {
-    let root = app_data_root(&app)?;
-    get_disk_stats(&root, &sandbox_id)
 }
 
 #[tauri::command]
@@ -340,12 +413,20 @@ pub fn run() {
             sync_embedded_webview,
             hide_all_embedded_webviews,
             close_embedded_webview,
+            suspend_embedded_webview,
+            list_awake_webviews,
             navigate_embedded_webview,
             reload_embedded_webview,
             go_back_embedded_webview,
             go_forward_embedded_webview,
             autofill_embedded_webview,
-            get_storage_stats,
+            inspector::get_storage_stats,
+            inspector::inspect_sandbox_data,
+            inspector::delete_sandbox_cookie,
+            inspector::clear_sandbox_cookies,
+            inspector::clear_sandbox_storage_only,
+            inspector::clear_sandbox_cache_only,
+            inspector::clear_sandbox_all_data,
             window_start_drag,
             window_minimize,
             window_toggle_maximize,
