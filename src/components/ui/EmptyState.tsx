@@ -5,21 +5,27 @@ export interface EmptyStateProps {
   title: string;
   description: string;
   action?: React.ReactNode;
+  hint?: string;
 }
 
-export function EmptyState({icon, title, description, action}: EmptyStateProps) {
+export function EmptyState({icon, title, description, action, hint}: EmptyStateProps) {
   return (
-    <div className="flex flex-col items-center justify-center text-center py-16 px-6 border border-dashed border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900">
-      <div className="w-11 h-11 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 flex items-center justify-center mb-4">
+    <div className="flex flex-col items-center justify-center text-center py-12 px-8 border border-[#DFE4EC] rounded-xl bg-white shadow-2xs max-w-md w-full">
+      <div className="w-11 h-11 rounded-lg bg-[#F1F4F9] border border-[#E2E7F0] text-slate-600 flex items-center justify-center mb-4">
         {icon}
       </div>
-      <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100 mb-1.5">
+      <h3 className="text-base font-semibold text-slate-900 mb-1.5">
         {title}
       </h3>
-      <p className="text-sm text-slate-500 dark:text-slate-400 max-w-md leading-relaxed mb-5">
+      <p className="text-xs text-slate-500 max-w-sm leading-relaxed mb-5">
         {description}
       </p>
       {action}
+      {hint && (
+        <p className="mt-4 text-[11px] font-mono text-slate-400">
+          {hint}
+        </p>
+      )}
     </div>
   );
 }

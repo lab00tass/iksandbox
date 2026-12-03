@@ -1,4 +1,4 @@
-import {useCallback, useEffect, useRef, useState} from 'react';
+import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {BrowserTopChrome} from './components/browser/BrowserTopChrome';
 import {ConfirmDialog} from './components/ui/ConfirmDialog';
 import {COPY} from './config/i18n';
@@ -37,6 +37,7 @@ export default function App() {
   const [sleepingSandboxIds, setSleepingSandboxIds] = useState<string[]>([]);
   const [autoSleepMinutes, setAutoSleepMinutes] = useState<number>(readInitialAutoSleepMinutes);
 
+  const [chromeMenuOpen, setChromeMenuOpen] = useState(false);
   const [formModalOpen, setFormModalOpen] = useState(false);
   const [editingSandbox, setEditingSandbox] = useState<SandboxSummary | null>(null);
   const [cloningSandbox, setCloningSandbox] = useState<SandboxSummary | null>(null);
@@ -49,6 +50,7 @@ export default function App() {
 
   const overlayActive =
     activeModule !== 'browser-workspace' ||
+    chromeMenuOpen ||
     formModalOpen ||
     Boolean(inspectingSandboxId) ||
     Boolean(deletingSandbox);
@@ -120,7 +122,6 @@ export default function App() {
     window.localStorage.setItem(AUTO_SLEEP_STORAGE_KEY, String(minutes));
   };
 
-  // Auto-Sleep background timer for unused open tabs
   useEffect(() => {
     if (autoSleepMinutes <= 0) return;
     const thresholdMs = autoSleepMinutes * 60_000;
@@ -149,29 +150,51 @@ export default function App() {
     handleSleepSandbox,
   ]);
 
-  const handleSelectTab = (id: string) => {
-    setActiveSandboxId(id);
-    handleWakeSandbox(id);
-  };
-
-  const handleToggleOpenSandbox = async (id: string, open: boolean) => {
-    setOpenSandboxIds((prev) => {
-      if (open) return prev.includes(id) ? prev : [...prev, id];
-      return prev.filter((item) => item !== id);
-    });
-    if (open) {
+  const handleSelectTab = useCallback(
+    (id: string) => {
       setActiveSandboxId(id);
       handleWakeSandbox(id);
-    } else {
-      setSleepingSandboxIds((prev) => prev.filter((item) => item !== id));
-      await tauriCloseEmbeddedWebview(id);
-      if (activeSandboxId === id) {
-        const remaining = openSandboxIds.filter((item) => item !== id);
-        setActiveSandboxId(remaining[0] || null);
+    },
+    [handleWakeSandbox]
+  );
+
+  const handleToggleOpenSandbox = useCallback(
+    async (id: string, open: boolean) => {
+      setOpenSandboxIds((prev) => {
+        if (open) return prev.includes(id) ? prev : [...prev, id];
+        return prev.filter((item) => item !== id);
+      });
+      if (open) {
+        setActiveSandboxId(id);
+        handleWakeSandbox(id);
+      } else {
+        setSleepingSandboxIds((prev) => prev.filter((item) => item !== id));
+        await tauriCloseEmbeddedWebview(id);
+        if (activeSandboxId === id) {
+          const remaining = openSandboxIds.filter((item) => item !== id);
+          setActiveSandboxId(remaining[0] || null);
+        }
       }
-    }
-    await updateSandboxApi(id, {isOpenInWorkspace: open});
-  };
+      await updateSandboxApi(id, {isOpenInWorkspace: open});
+    },
+    [activeSandboxId, openSandboxIds, handleWakeSandbox]
+  );
+
+  const handleCloseOtherTabs = useCallback(
+    async (keepId: string) => {
+      const toClose = openSandboxIds.filter((id) => id !== keepId);
+      setOpenSandboxIds([keepId]);
+      setActiveSandboxId(keepId);
+      setSleepingSandboxIds((prev) => prev.filter((id) => id === keepId));
+      await Promise.all(
+        toClose.map(async (id) => {
+          await tauriCloseEmbeddedWebview(id);
+          await updateSandboxApi(id, {isOpenInWorkspace: false});
+        })
+      );
+    },
+    [openSandboxIds]
+  );
 
   const handleQuickOpenSandbox = async (id: string) => {
     if (!openSandboxIds.includes(id)) {
@@ -224,8 +247,91 @@ export default function App() {
     );
   }, []);
 
+  // Native Desktop Keyboard Shortcuts (Ctrl+T, Ctrl+W, Ctrl+L, Ctrl+R, Ctrl+Tab, Ctrl+Shift+D)
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const mod = e.ctrlKey || e.metaKey;
+      const modalOrDrawerOpen =
+        formModalOpen || Boolean(inspectingSandboxId) || Boolean(deletingSandbox);
+
+      if (mod && !e.shiftKey && e.key.toLowerCase() === 't') {
+        e.preventDefault();
+        setEditingSandbox(null);
+        setCloningSandbox(null);
+        setFormModalOpen(true);
+        return;
+      }
+
+      if (mod && e.shiftKey && e.key.toLowerCase() === 'd') {
+        e.preventDefault();
+        setActiveModule((m) => (m === 'data-manager' ? 'browser-workspace' : 'data-manager'));
+        return;
+      }
+
+      if (modalOrDrawerOpen) return;
+
+      if (mod && !e.shiftKey && e.key.toLowerCase() === 'w') {
+        if (activeModule === 'browser-workspace' && activeSandboxId) {
+          e.preventDefault();
+          handleToggleOpenSandbox(activeSandboxId, false);
+        }
+        return;
+      }
+
+      if ((mod && e.key.toLowerCase() === 'l') || (e.altKey && e.key.toLowerCase() === 'd')) {
+        if (activeModule === 'browser-workspace' && activeSandboxId) {
+          e.preventDefault();
+          window.dispatchEvent(
+            new CustomEvent('sandvault:command', {detail: {type: 'focus-omnibox'}})
+          );
+        }
+        return;
+      }
+
+      if ((mod && e.key.toLowerCase() === 'r') || e.key === 'F5') {
+        if (activeModule === 'browser-workspace' && activeSandboxId) {
+          e.preventDefault();
+          window.dispatchEvent(
+            new CustomEvent('sandvault:command', {detail: {type: 'reload-tab'}})
+          );
+        }
+        return;
+      }
+
+      if (e.ctrlKey && e.key === 'Tab' && openSandboxIds.length > 1) {
+        e.preventDefault();
+        const curIdx = openSandboxIds.indexOf(activeSandboxId || '');
+        const delta = e.shiftKey ? -1 : 1;
+        const nextIdx = (curIdx + delta + openSandboxIds.length) % openSandboxIds.length;
+        handleSelectTab(openSandboxIds[nextIdx]);
+        setActiveModule('browser-workspace');
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [
+    formModalOpen,
+    inspectingSandboxId,
+    deletingSandbox,
+    activeModule,
+    activeSandboxId,
+    openSandboxIds,
+    handleToggleOpenSandbox,
+    handleSelectTab,
+  ]);
+
+  const handleRootContextMenu = (e: React.MouseEvent<HTMLDivElement>) => {
+    const target = e.target as HTMLElement;
+    if (target.closest('input, textarea, [contenteditable="true"], .select-text')) return;
+    e.preventDefault();
+  };
+
   return (
-    <div className="flex flex-col h-full w-full max-w-full overflow-hidden bg-white text-slate-900">
+    <div
+      onContextMenu={handleRootContextMenu}
+      className="flex flex-col h-full w-full max-w-full overflow-hidden bg-[#F6F7FA] text-slate-900 select-none"
+    >
       <BrowserTopChrome
         sandboxes={sandboxes}
         openSandboxIds={openSandboxIds}
@@ -235,7 +341,20 @@ export default function App() {
         activeModule={activeModule}
         onSelectTab={handleSelectTab}
         onCloseTab={(id) => handleToggleOpenSandbox(id, false)}
+        onCloseOtherTabs={handleCloseOtherTabs}
         onSleepTab={handleSleepSandbox}
+        onWakeTab={handleWakeSandbox}
+        onInspectTab={setInspectingSandboxId}
+        onEditTab={(sbx) => {
+          setCloningSandbox(null);
+          setEditingSandbox(sbx);
+          setFormModalOpen(true);
+        }}
+        onCloneTab={(sbx) => {
+          setEditingSandbox(null);
+          setCloningSandbox(sbx);
+          setFormModalOpen(true);
+        }}
         onSleepInactiveTabs={handleSleepInactiveTabs}
         onChangeAutoSleep={handleChangeAutoSleep}
         onNewSandbox={() => {
@@ -244,12 +363,13 @@ export default function App() {
           setFormModalOpen(true);
         }}
         onSwitchModule={setActiveModule}
+        onMenuOpenChange={setChromeMenuOpen}
       />
 
       <main className="flex-1 w-full min-w-0 min-h-0 flex flex-col overflow-hidden">
         {loading ? (
-          <div className="flex-1 p-6 bg-slate-50">
-            <div className="h-full rounded-xl bg-white border border-slate-200 animate-pulse" />
+          <div className="flex-1 p-5 bg-[#F6F7FA]">
+            <div className="h-full rounded-lg bg-white border border-[#DFE4EC] animate-pulse" />
           </div>
         ) : activeModule === 'browser-workspace' ? (
           <BrowserWorkspace
@@ -283,32 +403,28 @@ export default function App() {
             onRefreshSandboxes={() => loadSandboxes(false)}
           />
         ) : (
-          <div className="flex-1 overflow-y-auto p-6 bg-slate-50">
-            <div className="max-w-6xl mx-auto">
-              <DataManager
-                sandboxes={sandboxes}
-                copy={copy}
-                onOpenSandbox={handleQuickOpenSandbox}
-                onInspectSandbox={setInspectingSandboxId}
-                onEditSandbox={(sbx) => {
-                  setCloningSandbox(null);
-                  setEditingSandbox(sbx);
-                  setFormModalOpen(true);
-                }}
-                onCloneSandbox={(sbx) => {
-                  setEditingSandbox(null);
-                  setCloningSandbox(sbx);
-                  setFormModalOpen(true);
-                }}
-                onRequestDelete={setDeletingSandbox}
-                onNewSandbox={() => {
-                  setEditingSandbox(null);
-                  setCloningSandbox(null);
-                  setFormModalOpen(true);
-                }}
-              />
-            </div>
-          </div>
+          <DataManager
+            sandboxes={sandboxes}
+            copy={copy}
+            onOpenSandbox={handleQuickOpenSandbox}
+            onInspectSandbox={setInspectingSandboxId}
+            onEditSandbox={(sbx) => {
+              setCloningSandbox(null);
+              setEditingSandbox(sbx);
+              setFormModalOpen(true);
+            }}
+            onCloneSandbox={(sbx) => {
+              setEditingSandbox(null);
+              setCloningSandbox(sbx);
+              setFormModalOpen(true);
+            }}
+            onRequestDelete={setDeletingSandbox}
+            onNewSandbox={() => {
+              setEditingSandbox(null);
+              setCloningSandbox(null);
+              setFormModalOpen(true);
+            }}
+          />
         )}
       </main>
 

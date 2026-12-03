@@ -1,6 +1,20 @@
 :root {
   --sv-font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --sv-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Native Desktop Cool-Neutral Surface Tokens */
+  --sv-chrome-bg: #e6eaf0;
+  --sv-chrome-border: #cfd5df;
+  --sv-toolbar-bg: #ffffff;
+  --sv-toolbar-border: #dfe4ec;
+  --sv-canvas-bg: #f6f7fa;
+  --sv-surface-bg: #ffffff;
+  --sv-input-bg: #f1f3f7;
+  --sv-input-hover: #eaeef4;
+  --sv-text-primary: #0f172a;
+  --sv-text-secondary: #475569;
+  --sv-text-muted: #64748b;
+  --sv-accent: #2563eb;
 }
 
 html,
@@ -11,9 +25,25 @@ body,
   margin: 0;
   padding: 0;
   overflow: hidden;
+  background-color: var(--sv-canvas-bg);
+  color: var(--sv-text-primary);
   font-family: var(--sv-font-sans);
+  font-size: 14px;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  user-select: none;
+}
+
+input,
+textarea,
+[contenteditable='true'] {
+  user-select: text;
+}
+
+img,
+a,
+button {
+  -webkit-user-drag: none;
 }
 
 .font-mono {
@@ -24,10 +54,10 @@ body,
   font-variant-numeric: tabular-nums;
 }
 
-/* Crisp desktop scrollbars */
+/* Native Desktop Scrollbars */
 ::-webkit-scrollbar {
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
 }
 
 ::-webkit-scrollbar-track {
@@ -35,12 +65,22 @@ body,
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.35);
-  border-radius: 4px;
+  background: rgba(100, 116, 139, 0.28);
+  border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(148, 163, 184, 0.55);
+  background: rgba(100, 116, 139, 0.48);
+}
+
+/* Hide tab bar horizontal scrollbar cleanly while preserving wheel/scroll */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }
 
 @media (prefers-reduced-motion: reduce) {

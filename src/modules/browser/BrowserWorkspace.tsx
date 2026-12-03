@@ -48,11 +48,12 @@ export function BrowserWorkspace({
 
   if (!activeSandbox) {
     return (
-      <div className="flex-1 w-full h-full flex items-center justify-center p-6 bg-slate-50 overflow-hidden">
+      <div className="flex-1 w-full h-full flex items-center justify-center p-6 bg-[#F6F7FA] overflow-hidden">
         <EmptyState
           icon={<AppWindow className="w-5 h-5" />}
           title={copy.noOpenWindowsTitle}
           description={copy.noOpenWindowsDesc}
+          hint="Shortcuts: Ctrl+T New Tab · Ctrl+Shift+D Saved Data"
           action={
             sandboxes.length > 0 ? (
               <Button

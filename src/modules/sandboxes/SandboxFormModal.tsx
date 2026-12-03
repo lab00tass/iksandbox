@@ -42,7 +42,6 @@ function suggestCloneName(sourceName: string, existingNames: string[]): string {
   const taken = new Set(existingNames.map((n) => n.trim().toLowerCase()));
   const trimmed = sourceName.trim() || 'Account 1';
 
-  // If name ends with a number (e.g., "Account 1" -> "Account 2", "Account 3")
   const trailingNumMatch = trimmed.match(/^(.*?)(\d+)$/);
   if (trailingNumMatch) {
     const prefix = trailingNumMatch[1];
@@ -65,6 +64,9 @@ function pickNextAccentColor(sourceColor?: string): string {
   const idx = ACCENT_OPTIONS.findIndex((c) => c.toLowerCase() === sourceColor.toLowerCase());
   return idx >= 0 ? ACCENT_OPTIONS[(idx + 1) % ACCENT_OPTIONS.length] : ACCENT_OPTIONS[1];
 }
+
+const INPUT_CLASS =
+  'w-full h-8 px-2.5 text-xs rounded-md border border-[#CFD5DF] bg-white text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500';
 
 export function SandboxFormModal({
   open,
@@ -178,10 +180,10 @@ export function SandboxFormModal({
 
   return (
     <Modal open={open} title={title} onClose={onClose} maxWidthClass="max-w-xl">
-      <form onSubmit={handleSubmit} className="space-y-4">
+      <form onSubmit={handleSubmit} className="space-y-3.5">
         {cloningSandbox && !editingSandbox && (
-          <div className="flex items-start gap-2.5 p-3 rounded-lg bg-blue-50 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-900 text-xs text-blue-800 dark:text-blue-200">
-            <CopyPlus className="w-4 h-4 shrink-0 mt-0.5 text-blue-600 dark:text-blue-400" />
+          <div className="flex items-start gap-2.5 p-2.5 rounded-md bg-blue-50 border border-blue-200 text-xs text-blue-800">
+            <CopyPlus className="w-4 h-4 shrink-0 mt-0.5 text-blue-600" />
             <span>
               Cloned URL, User-Agent, and Proxy from <strong>{cloningSandbox.name}</strong> into a fresh isolated cookie partition. Enter the new account credentials below.
             </span>
@@ -189,14 +191,14 @@ export function SandboxFormModal({
         )}
 
         {error && (
-          <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/60 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300">
+          <div className="p-2.5 rounded-md bg-red-50 border border-red-200 text-xs text-red-700">
             {error}
           </div>
         )}
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+            <label className="block text-[11px] font-medium text-slate-600 mb-1">
               Sandbox Profile Name
             </label>
             <input
@@ -204,11 +206,11 @@ export function SandboxFormModal({
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="e.g. Account 3 — Marketing"
-              className="w-full h-9 px-3 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+              className={INPUT_CLASS}
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+            <label className="block text-[11px] font-medium text-slate-600 mb-1">
               Workspace Group
             </label>
             <input
@@ -216,21 +218,21 @@ export function SandboxFormModal({
               value={group}
               onChange={(e) => setGroup(e.target.value)}
               placeholder="Production, Personal, Client..."
-              className="w-full h-9 px-3 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+              className={INPUT_CLASS}
             />
           </div>
         </div>
 
         <div>
-          <div className="flex items-center justify-between mb-1.5">
-            <label className="text-xs font-medium text-slate-700 dark:text-slate-300">
+          <div className="flex items-center justify-between mb-1">
+            <label className="text-[11px] font-medium text-slate-600">
               Target Website URL
             </label>
             {!isTauriRuntime() && (
               <button
                 type="button"
                 onClick={() => setTargetUrl(DEFAULT_DEMO_URL)}
-                className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-600 hover:underline cursor-pointer"
               >
                 <Globe className="w-3 h-3" />
                 Use Built-in Demo Portal
@@ -242,13 +244,13 @@ export function SandboxFormModal({
             value={targetUrl}
             onChange={(e) => setTargetUrl(e.target.value)}
             placeholder="https://example.com"
-            className="w-full h-9 px-3 text-sm font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+            className={`${INPUT_CLASS} font-mono`}
           />
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+            <label className="block text-[11px] font-medium text-slate-600 mb-1">
               Login Email / Username
             </label>
             <input
@@ -257,11 +259,11 @@ export function SandboxFormModal({
               value={username}
               onChange={(e) => setUsername(e.target.value)}
               placeholder="user@company.com"
-              className="w-full h-9 px-3 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+              className={INPUT_CLASS}
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+            <label className="block text-[11px] font-medium text-slate-600 mb-1">
               Password (for Auto-Fill)
             </label>
             <div className="relative">
@@ -270,29 +272,29 @@ export function SandboxFormModal({
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="Enter password"
-                className="w-full h-9 pl-3 pr-9 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                className={`${INPUT_CLASS} pr-8`}
               />
               <button
                 type="button"
                 onClick={() => setShowPassword((v) => !v)}
                 aria-label={showPassword ? 'Hide password' : 'Show password'}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
               >
-                {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                {showPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
               </button>
             </div>
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+            <label className="block text-[11px] font-medium text-slate-600 mb-1">
               Browser User-Agent Isolation
             </label>
             <select
               value={userAgent}
               onChange={(e) => setUserAgent(e.target.value)}
-              className="w-full h-9 px-3 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+              className={INPUT_CLASS}
             >
               {USER_AGENT_PRESETS.map((preset) => (
                 <option key={preset.label} value={preset.value}>
@@ -303,18 +305,20 @@ export function SandboxFormModal({
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+            <label className="block text-[11px] font-medium text-slate-600 mb-1">
               Sandbox Identity Color
             </label>
-            <div className="flex items-center gap-2.5 h-9">
+            <div className="flex items-center gap-2 h-8">
               {ACCENT_OPTIONS.map((hex) => (
                 <button
                   key={hex}
                   type="button"
                   onClick={() => setAccentColor(hex)}
                   aria-label={`Select color ${hex}`}
-                  className={`w-6 h-6 rounded-md transition-transform cursor-pointer ${
-                    accentColor === hex ? 'ring-2 ring-offset-2 ring-slate-900 dark:ring-white scale-110' : 'opacity-75 hover:opacity-100'
+                  className={`w-5 h-5 rounded-sm transition-transform cursor-pointer ${
+                    accentColor === hex
+                      ? 'ring-2 ring-offset-2 ring-slate-900 scale-110'
+                      : 'opacity-75 hover:opacity-100'
                   }`}
                   style={{backgroundColor: hex}}
                 />
@@ -324,15 +328,15 @@ export function SandboxFormModal({
         </div>
 
         <div>
-          <div className="flex items-center justify-between mb-1.5">
-            <label className="text-xs font-medium text-slate-700 dark:text-slate-300">
+          <div className="flex items-center justify-between mb-1">
+            <label className="text-[11px] font-medium text-slate-600">
               IP Isolation Proxy (HTTP / SOCKS5)
             </label>
             {proxyUrl && (
               <button
                 type="button"
                 onClick={() => setProxyUrl('')}
-                className="text-xs text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
+                className="text-[11px] text-slate-500 hover:text-slate-800 cursor-pointer"
               >
                 Use Direct IP
               </button>
@@ -343,27 +347,25 @@ export function SandboxFormModal({
             value={proxyUrl}
             onChange={(e) => setProxyUrl(e.target.value)}
             placeholder="Optional — e.g. socks5://127.0.0.1:1080 or http://user:pass@host:8080"
-            className="w-full h-9 px-3 text-sm font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+            className={`${INPUT_CLASS} font-mono`}
           />
-          <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+          <p className="mt-1 text-[11px] text-slate-500">
             Routes this sandbox&apos;s WebView2 network traffic through an isolated proxy endpoint. Leave blank for direct connection.
           </p>
         </div>
 
         <div>
-          <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-            Notes
-          </label>
+          <label className="block text-[11px] font-medium text-slate-600 mb-1">Notes</label>
           <textarea
             rows={2}
             value={notes}
             onChange={(e) => setNotes(e.target.value)}
             placeholder="Optional account notes or role details..."
-            className="w-full p-3 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+            className="w-full p-2.5 text-xs rounded-md border border-[#CFD5DF] bg-white text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
           />
         </div>
 
-        <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-200 dark:border-slate-800">
+        <div className="flex items-center justify-end gap-2 pt-3 border-t border-[#E6EAF0]">
           <Button variant="secondary" onClick={onClose} disabled={saving}>
             {cancelLabel}
           </Button>
