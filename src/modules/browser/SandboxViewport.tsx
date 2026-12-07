@@ -447,7 +447,7 @@ export function SandboxViewport({
             ref={iframeRef}
             src={frameSrc}
             title={`${sandbox.name} browser viewport`}
-            sandbox="allow-forms allow-scripts allow-same-origin allow-popups"
+            sandbox="allow-forms allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox"
             className="w-full h-full border-0 bg-white"
           />
         )}

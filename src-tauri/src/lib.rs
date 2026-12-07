@@ -8,8 +8,10 @@ use sandbox_store::{
 };
 use std::path::PathBuf;
 use tauri::{
-    webview::WebviewBuilder, window::WindowBuilder, AppHandle, LogicalPosition, LogicalSize,
-    Manager, Position, Rect, Size, WebviewUrl, WindowEvent,
+    webview::{NewWindowResponse, WebviewBuilder},
+    window::WindowBuilder,
+    AppHandle, LogicalPosition, LogicalSize, Manager, Position, Rect, Size, WebviewUrl,
+    WindowEvent,
 };
 
 pub(crate) const CHILD_PREFIX: &str = "sbx_wv_";
@@ -148,7 +150,15 @@ async fn sync_embedded_webview(
     let isolated_data_dir = webview_data_dir(&root, &clean_id)?;
 
     let mut builder = WebviewBuilder::new(&label, WebviewUrl::External(parsed_url))
-        .data_directory(isolated_data_dir);
+        .data_directory(isolated_data_dir)
+        .on_new_window(|url, _features| {
+            let scheme = url.scheme();
+            if scheme == "http" || scheme == "https" || url.as_str() == "about:blank" {
+                NewWindowResponse::Allow
+            } else {
+                NewWindowResponse::Deny
+            }
+        });
 
     if let Some(ref prof) = profile {
         if !prof.user_agent.trim().is_empty() {

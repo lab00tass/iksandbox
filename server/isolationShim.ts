@@ -130,7 +130,7 @@ export function buildIsolationShim(params: {
   };
 
   window.open = function(url) {
-    if (url) {
+    if (url && String(url).trim() !== '' && String(url).trim().toLowerCase() !== 'about:blank') {
       window.location.href = toProxyUrl(url);
     }
     return window;
