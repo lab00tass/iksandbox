@@ -216,7 +216,7 @@ pub fn seed_initial_if_needed(base_app_dir: &Path) {
     }
     let _ = fs::create_dir_all(&root);
     let now = now_millis();
-    let default_ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36".to_string();
+    let default_ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36".to_string();
 
     let starter = SandboxProfile {
         id: "sbx_default_01".to_string(),
@@ -228,6 +228,7 @@ pub fn seed_initial_if_needed(base_app_dir: &Path) {
         notes: "Primary permanent sandbox".to_string(),
         user_agent: default_ua,
         proxy_url: String::new(),
+        global_account_id: String::new(),
         accent_color: "#2563EB".to_string(),
         group: "General".to_string(),
         created_at: now,
