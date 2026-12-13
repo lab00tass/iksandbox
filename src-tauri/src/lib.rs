@@ -1,3 +1,4 @@
+mod global_vault;
 mod inspector;
 mod sandbox_store;
 
@@ -7,14 +8,17 @@ use sandbox_store::{
     webview_data_dir, SandboxProfile,
 };
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use tauri::{
-    webview::{NewWindowResponse, WebviewBuilder},
+    webview::{NewWindowResponse, WebviewBuilder, WebviewWindowBuilder},
     window::WindowBuilder,
     AppHandle, LogicalPosition, LogicalSize, Manager, Position, Rect, Size, WebviewUrl,
     WindowEvent,
 };
 
 pub(crate) const CHILD_PREFIX: &str = "sbx_wv_";
+const POPUP_PREFIX: &str = "sbx_popup_";
+static POPUP_COUNTER: AtomicU64 = AtomicU64::new(1);
 
 pub(crate) fn app_data_root(app: &AppHandle) -> Result<PathBuf, String> {
     app.path()
@@ -25,6 +29,23 @@ pub(crate) fn app_data_root(app: &AppHandle) -> Result<PathBuf, String> {
 
 pub(crate) fn webview_label(sandbox_id: &str) -> String {
     format!("{}{}", CHILD_PREFIX, sanitize_id(sandbox_id))
+}
+
+fn close_sandbox_popups(app: &AppHandle, sandbox_id: &str) {
+    let prefix = format!("{}{}_", POPUP_PREFIX, sanitize_id(sandbox_id));
+    for (label, win) in app.webview_windows() {
+        if label.starts_with(&prefix) {
+            let _ = win.close();
+        }
+    }
+}
+
+fn close_all_popups(app: &AppHandle) {
+    for (label, win) in app.webview_windows() {
+        if label.starts_with(POPUP_PREFIX) {
+            let _ = win.close();
+        }
+    }
 }
 
 #[tauri::command]
@@ -67,6 +88,7 @@ async fn save_sandbox(app: AppHandle, mut profile: SandboxProfile) -> Result<San
     let saved = save_profile(&root, &profile)?;
 
     if needs_recreate {
+        close_sandbox_popups(&app, &saved.id);
         let label = webview_label(&saved.id);
         if let Some(wv) = app.get_webview(&label) {
             let _ = wv.hide();
@@ -80,6 +102,7 @@ async fn save_sandbox(app: AppHandle, mut profile: SandboxProfile) -> Result<San
 #[tauri::command]
 async fn delete_sandbox_permanently(app: AppHandle, sandbox_id: String) -> Result<bool, String> {
     let clean_id = sanitize_id(&sandbox_id);
+    close_sandbox_popups(&app, &clean_id);
     let label = webview_label(&clean_id);
 
     if let Some(wv) = app.get_webview(&label) {
@@ -148,15 +171,52 @@ async fn sync_embedded_webview(
         .map_err(|e| format!("Invalid target URL '{}': {}", target, e))?;
 
     let isolated_data_dir = webview_data_dir(&root, &clean_id)?;
+    let popup_app = app.clone();
+    let popup_parent_id = clean_id.clone();
+    let popup_ua = profile
+        .as_ref()
+        .map(|p| p.user_agent.trim().to_string())
+        .unwrap_or_default();
 
     let mut builder = WebviewBuilder::new(&label, WebviewUrl::External(parsed_url))
         .data_directory(isolated_data_dir)
-        .on_new_window(|url, _features| {
+        .on_new_window(move |url, features| {
             let scheme = url.scheme();
-            if scheme == "http" || scheme == "https" || url.as_str() == "about:blank" {
-                NewWindowResponse::Allow
+            if scheme != "http" && scheme != "https" && url.as_str() != "about:blank" {
+                return NewWindowResponse::Deny;
+            }
+            let seq = POPUP_COUNTER.fetch_add(1, Ordering::Relaxed);
+            let popup_label = format!("{}{}_{}", POPUP_PREFIX, popup_parent_id, seq);
+            let blank_url: tauri::Url = match "about:blank".parse() {
+                Ok(u) => u,
+                Err(_) => return NewWindowResponse::Deny,
+            };
+            let initial_title = if url.as_str() == "about:blank" {
+                "Sign In — SandVault"
             } else {
-                NewWindowResponse::Deny
+                url.as_str()
+            };
+
+            let mut popup_builder = WebviewWindowBuilder::new(
+                &popup_app,
+                popup_label,
+                WebviewUrl::External(blank_url),
+            )
+            .title(initial_title)
+            .inner_size(520.0, 680.0)
+            .center()
+            .window_features(features)
+            .on_document_title_changed(|window, title| {
+                let _ = window.set_title(&title);
+            });
+
+            if !popup_ua.is_empty() {
+                popup_builder = popup_builder.user_agent(&popup_ua);
+            }
+
+            match popup_builder.build() {
+                Ok(window) => NewWindowResponse::Create { window },
+                Err(_) => NewWindowResponse::Deny,
             }
         });
 
@@ -195,6 +255,7 @@ async fn hide_all_embedded_webviews(app: AppHandle) -> Result<(), String> {
 #[tauri::command]
 async fn close_embedded_webview(app: AppHandle, sandbox_id: String) -> Result<(), String> {
     let clean_id = sanitize_id(&sandbox_id);
+    close_sandbox_popups(&app, &clean_id);
     let label = webview_label(&clean_id);
     if let Some(wv) = app.get_webview(&label) {
         if let Ok(cookies) = wv.cookies() {
@@ -215,6 +276,7 @@ async fn suspend_embedded_webview(
     sandbox_id: String,
 ) -> Result<Option<String>, String> {
     let clean_id = sanitize_id(&sandbox_id);
+    close_sandbox_popups(&app, &clean_id);
     let label = webview_label(&clean_id);
     let mut captured_url: Option<String> = None;
 
@@ -306,32 +368,54 @@ async fn autofill_embedded_webview(
     username: String,
     password: String,
 ) -> Result<(), String> {
-    let label = webview_label(&sandbox_id);
+    let clean_id = sanitize_id(&sandbox_id);
+    let label = webview_label(&clean_id);
+    let user_json = serde_json::to_string(&username).unwrap_or_else(|_| "\"\"".to_string());
+    let pass_json = serde_json::to_string(&password).unwrap_or_else(|_| "\"\"".to_string());
+    let script = format!(
+        "(function(){{
+          var u={user_json}, p={pass_json};
+          function isVis(el){{
+            return el && !el.disabled && el.offsetParent !== null;
+          }}
+          function setVal(el,v){{
+            var proto = el instanceof HTMLInputElement ? HTMLInputElement.prototype : HTMLTextAreaElement.prototype;
+            var d = Object.getOwnPropertyDescriptor(proto,'value');
+            if(d&&d.set) d.set.call(el,v); else el.value=v;
+            el.dispatchEvent(new Event('input',{{bubbles:true}}));
+            el.dispatchEvent(new Event('change',{{bubbles:true}}));
+          }}
+          var inputs=Array.from(document.querySelectorAll('input'));
+          var passEl=inputs.find(function(i){{
+            return isVis(i)&&(i.type==='password'||i.name==='Passwd'||i.autocomplete==='current-password');
+          }});
+          var userEl=inputs.find(function(i){{
+            if(!isVis(i)) return false;
+            var t=(i.type||'text').toLowerCase();
+            var n=((i.name||'')+' '+(i.id||'')+' '+(i.autocomplete||'')+' '+(i.placeholder||'')).toLowerCase();
+            return t==='email'||i.name==='identifier'||i.autocomplete==='username'||((t==='text'||t==='tel')&&/user|email|login|account|identifier|id/.test(n));
+          }})||inputs.find(function(i){{
+            var t=(i.type||'text').toLowerCase();
+            return isVis(i)&&(t==='text'||t==='email');
+          }});
+          if(userEl&&u) setVal(userEl,u);
+          if(passEl&&p) setVal(passEl,p);
+        }})();",
+        user_json = user_json,
+        pass_json = pass_json
+    );
+
     if let Some(wv) = app.get_webview(&label) {
-        let user_json = serde_json::to_string(&username).unwrap_or_else(|_| "\"\"".to_string());
-        let pass_json = serde_json::to_string(&password).unwrap_or_else(|_| "\"\"".to_string());
-        let script = format!(
-            "(function(){{
-              var u={user_json}, p={pass_json};
-              function setVal(el,v){{
-                var proto = el instanceof HTMLInputElement ? HTMLInputElement.prototype : HTMLTextAreaElement.prototype;
-                var d = Object.getOwnPropertyDescriptor(proto,'value');
-                if(d&&d.set) d.set.call(el,v); else el.value=v;
-                el.dispatchEvent(new Event('input',{{bubbles:true}}));
-                el.dispatchEvent(new Event('change',{{bubbles:true}}));
-              }}
-              var inputs=Array.from(document.querySelectorAll('input'));
-              var passEl=inputs.find(function(i){{return i.type==='password'&&!i.disabled;}});
-              var userEl=inputs.find(function(i){{return (i.type==='email'||i.type==='text')&&!i.disabled;}});
-              if(userEl&&u) setVal(userEl,u);
-              if(passEl&&p) setVal(passEl,p);
-            }})();",
-            user_json = user_json,
-            pass_json = pass_json
-        );
-        wv.eval(&script)
-            .map_err(|e| format!("Failed to autofill WebView2: {}", e))?;
+        let _ = wv.eval(&script);
     }
+
+    let popup_prefix = format!("{}{}_", POPUP_PREFIX, clean_id);
+    for (win_label, win) in app.webview_windows() {
+        if win_label.starts_with(&popup_prefix) {
+            let _ = win.eval(&script);
+        }
+    }
+
     Ok(())
 }
 
@@ -365,6 +449,7 @@ async fn window_toggle_maximize(app: AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 async fn window_close(app: AppHandle) -> Result<(), String> {
+    close_all_popups(&app);
     for (label, wv) in app.webviews() {
         if label.starts_with(CHILD_PREFIX) {
             let _ = wv.close();
@@ -407,6 +492,7 @@ pub fn run() {
         .on_window_event(|window, event| {
             if window.label() == "main" {
                 if let WindowEvent::CloseRequested { .. } | WindowEvent::Destroyed = event {
+                    close_all_popups(window.app_handle());
                     for (label, wv) in window.app_handle().webviews() {
                         if label.starts_with(CHILD_PREFIX) {
                             let _ = wv.close();
@@ -437,6 +523,9 @@ pub fn run() {
             inspector::clear_sandbox_storage_only,
             inspector::clear_sandbox_cache_only,
             inspector::clear_sandbox_all_data,
+            global_vault::list_global_accounts,
+            global_vault::save_global_account,
+            global_vault::delete_global_account,
             window_start_drag,
             window_minimize,
             window_toggle_maximize,

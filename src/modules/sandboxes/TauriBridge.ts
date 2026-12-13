@@ -1,4 +1,4 @@
-import type {SandboxDetail, SandboxProfile} from '../../types/sandbox';
+import type {GlobalGoogleAccount, SandboxDetail, SandboxProfile} from '../../types/sandbox';
 
 export interface TauriDiskStats {
   sandboxId: string;
@@ -188,4 +188,24 @@ export async function tauriWindowClose(): Promise<void> {
   const tauri = getTauriInternals();
   if (!tauri) return;
   await tauri.invoke('window_close');
+}
+
+export async function tauriListGlobalAccounts(): Promise<GlobalGoogleAccount[]> {
+  const tauri = getTauriInternals();
+  if (!tauri) return [];
+  return tauri.invoke<GlobalGoogleAccount[]>('list_global_accounts');
+}
+
+export async function tauriSaveGlobalAccount(
+  account: GlobalGoogleAccount
+): Promise<GlobalGoogleAccount | null> {
+  const tauri = getTauriInternals();
+  if (!tauri) return null;
+  return tauri.invoke<GlobalGoogleAccount>('save_global_account', {account});
+}
+
+export async function tauriDeleteGlobalAccount(accountId: string): Promise<boolean> {
+  const tauri = getTauriInternals();
+  if (!tauri) return false;
+  return tauri.invoke<boolean>('delete_global_account', {accountId});
 }

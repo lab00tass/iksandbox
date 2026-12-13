@@ -1,3 +1,36 @@
+export type PasskeyMethod =
+  | 'passkey-windows-hello'
+  | 'hardware-key'
+  | 'totp-app'
+  | 'google-prompt'
+  | 'password-only';
+
+export interface GlobalGoogleAccount {
+  id: string;
+  label: string;
+  email: string;
+  password: string;
+  passkeyMethod: PasskeyMethod;
+  passkeyHint: string;
+  totpSecret: string;
+  recoveryCodes: string;
+  notes: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface CreateGlobalAccountInput {
+  id?: string;
+  label: string;
+  email: string;
+  password: string;
+  passkeyMethod: PasskeyMethod;
+  passkeyHint: string;
+  totpSecret: string;
+  recoveryCodes: string;
+  notes: string;
+}
+
 export interface SandboxProfile {
   id: string;
   name: string;
@@ -8,6 +41,7 @@ export interface SandboxProfile {
   notes: string;
   userAgent: string;
   proxyUrl?: string;
+  globalAccountId?: string;
   accentColor: string;
   group: string;
   createdAt: number;
@@ -70,6 +104,7 @@ export interface CreateSandboxInput {
   notes: string;
   userAgent?: string;
   proxyUrl?: string;
+  globalAccountId?: string;
   accentColor?: string;
   group: string;
 }

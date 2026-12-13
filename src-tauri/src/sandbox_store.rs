@@ -17,6 +17,8 @@ pub struct SandboxProfile {
     pub user_agent: String,
     #[serde(default)]
     pub proxy_url: String,
+    #[serde(default)]
+    pub global_account_id: String,
     pub accent_color: String,
     pub group: String,
     pub created_at: u64,

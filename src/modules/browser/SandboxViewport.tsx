@@ -2,6 +2,7 @@ import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {
   ArrowLeft,
   ArrowRight,
+  ChevronDown,
   CopyPlus,
   Database,
   Globe,
@@ -10,9 +11,10 @@ import {
   Moon,
   Play,
   RotateCw,
+  ShieldCheck,
 } from 'lucide-react';
 import type {Translations} from '../../config/i18n';
-import type {SandboxSummary} from '../../types/sandbox';
+import type {GlobalGoogleAccount, SandboxSummary} from '../../types/sandbox';
 import {buildProxyUrl, formatProxyDisplay} from '../sandboxes/SandboxApi';
 import {
   isTauriRuntime,
@@ -23,10 +25,12 @@ import {
   tauriReloadEmbeddedWebview,
   tauriSyncEmbeddedWebview,
 } from '../sandboxes/TauriBridge';
-import {Button} from '../../components/ui/Button';
+import {SleepingTabView} from './SleepingTabView';
+import {VaultPickerMenu} from './VaultPickerMenu';
 
 export interface SandboxViewportProps {
   sandbox: SandboxSummary;
+  globalAccounts: GlobalGoogleAccount[];
   copy: Translations;
   overlayActive: boolean;
   isSleeping: boolean;
@@ -37,10 +41,14 @@ export interface SandboxViewportProps {
   onWakeSandbox: (sandboxId: string) => void;
   onUrlUpdated: (sandboxId: string, newUrl: string) => void;
   onRefreshSandboxes: () => void;
+  onSaveToGlobalVault: (email: string, password: string, label: string) => void;
+  onOpenGlobalVault: () => void;
+  onMenuOpenChange: (open: boolean) => void;
 }
 
 export function SandboxViewport({
   sandbox,
+  globalAccounts,
   copy,
   overlayActive,
   isSleeping,
@@ -51,6 +59,9 @@ export function SandboxViewport({
   onWakeSandbox,
   onUrlUpdated,
   onRefreshSandboxes,
+  onSaveToGlobalVault,
+  onOpenGlobalVault,
+  onMenuOpenChange,
 }: SandboxViewportProps) {
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -63,7 +74,8 @@ export function SandboxViewport({
     idx: 0,
   }));
   const [frameSrc, setFrameSrc] = useState(() => buildProxyUrl(sandbox.id, initialUrl));
-  const [autoFillNotice, setAutoFillNotice] = useState(false);
+  const [autoFillNotice, setAutoFillNotice] = useState<string | null>(null);
+  const [vaultMenuPos, setVaultMenuPos] = useState<{x: number; y: number} | null>(null);
 
   const latestUrlRef = useRef(initialUrl);
   latestUrlRef.current = addressInput || sandbox.targetUrl;
@@ -72,6 +84,10 @@ export function SandboxViewport({
   useEffect(() => {
     setAddressInput(sandbox.currentUrl || sandbox.targetUrl);
   }, [sandbox.currentUrl, sandbox.targetUrl]);
+
+  useEffect(() => {
+    onMenuOpenChange(Boolean(vaultMenuPos));
+  }, [vaultMenuPos, onMenuOpenChange]);
 
   const syncBounds = useCallback(
     (visibleOverride?: boolean) => {
@@ -242,10 +258,14 @@ export function SandboxViewport({
     return () => window.removeEventListener('sandvault:command', handleCustomShortcuts);
   }, [handleReload]);
 
-  const handleAutoFill = async () => {
+  const linkedGlobalAccount = sandbox.globalAccountId
+    ? globalAccounts.find((a) => a.id === sandbox.globalAccountId)
+    : undefined;
+
+  const triggerAutoFillCredentials = async (email: string, password: string, label = 'Filled') => {
     if (isSleeping) return;
     if (inTauri) {
-      await tauriAutoFillEmbeddedWebview(sandbox.id, sandbox.username, sandbox.password);
+      await tauriAutoFillEmbeddedWebview(sandbox.id, email, password);
     } else {
       const win = iframeRef.current?.contentWindow;
       if (win) {
@@ -253,18 +273,25 @@ export function SandboxViewport({
           {
             type: 'SANDVAULT_AUTOFILL',
             sandboxId: sandbox.id,
-            username: sandbox.username,
-            password: sandbox.password,
+            username: email,
+            password,
           },
           '*'
         );
       }
     }
-    setAutoFillNotice(true);
-    setTimeout(() => setAutoFillNotice(false), 1800);
+    setAutoFillNotice(label);
+    setTimeout(() => setAutoFillNotice(null), 1800);
+  };
+
+  const handleAutoFill = async () => {
+    const email = sandbox.username || linkedGlobalAccount?.email || '';
+    const password = sandbox.password || linkedGlobalAccount?.password || '';
+    await triggerAutoFillCredentials(email, password, 'Filled');
   };
 
   const isHttps = addressInput.trim().toLowerCase().startsWith('https://');
+  const canAutoFill = Boolean(sandbox.username || sandbox.password || linkedGlobalAccount);
 
   return (
     <section className="flex flex-col w-full h-full min-w-0 min-h-0 bg-white overflow-hidden">
@@ -323,15 +350,33 @@ export function SandboxViewport({
           />
 
           <div className="flex items-center gap-0.5 shrink-0">
-            {(sandbox.username || sandbox.password) && !isSleeping && (
+            {canAutoFill && !isSleeping && (
               <button
                 type="button"
                 onClick={handleAutoFill}
-                title={`Auto-fill credentials (${sandbox.username})`}
+                title={`Auto-fill credentials (${sandbox.username || linkedGlobalAccount?.email})`}
                 className="inline-flex items-center gap-1 h-5 px-2 rounded text-[11px] font-medium bg-blue-50 text-blue-700 hover:bg-blue-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <KeyRound className="w-3 h-3" />
-                <span>{autoFillNotice ? 'Filled' : copy.autoFill}</span>
+                <span>{autoFillNotice || copy.autoFill}</span>
+              </button>
+            )}
+
+            {!isSleeping && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                  setVaultMenuPos((prev) =>
+                    prev ? null : {x: rect.right - 296, y: rect.bottom + 6}
+                  );
+                }}
+                title="Re-login using Global Google & Passkey Vault (works in OAuth popups too)"
+                className="inline-flex items-center gap-1 h-5 px-2 rounded text-[11px] font-medium text-slate-700 hover:text-slate-900 hover:bg-white/90 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <ShieldCheck className="w-3 h-3 text-blue-600" />
+                <span className="hidden md:inline">Google Vault</span>
+                <ChevronDown className="w-2.5 h-2.5 text-slate-400" />
               </button>
             )}
 
@@ -399,45 +444,7 @@ export function SandboxViewport({
       {/* Sleeping Tab Placeholder OR Embedded WebView2 / Isolated Iframe */}
       <div ref={containerRef} className="flex-1 w-full relative bg-white overflow-hidden">
         {isSleeping ? (
-          <div className="w-full h-full flex items-center justify-center p-6 bg-[#F6F7FA]">
-            <div className="max-w-md w-full bg-white border border-[#DFE4EC] rounded-xl p-6 text-center shadow-2xs space-y-4">
-              <div className="w-11 h-11 rounded-lg bg-amber-50 text-amber-600 border border-amber-200 mx-auto flex items-center justify-center">
-                <Moon className="w-5 h-5" />
-              </div>
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-center gap-2">
-                  <span
-                    className="w-2 h-2 rounded-xs shrink-0"
-                    style={{backgroundColor: sandbox.accentColor}}
-                  />
-                  <h3 className="text-base font-semibold text-slate-900">{sandbox.name}</h3>
-                </div>
-                <p className="text-xs font-medium text-amber-700">
-                  Tab Sleeping — Memory Freed
-                </p>
-                <p className="text-xs text-slate-500 leading-relaxed">
-                  The WebView2 process for this tab was suspended to free RAM. Your{' '}
-                  <span className="font-mono font-medium tabular-nums text-slate-700">
-                    {sandbox.cookieCount}
-                  </span>{' '}
-                  cookies and login session remain permanently saved.
-                </p>
-                <p className="text-[11px] font-mono text-slate-400 truncate pt-1">
-                  {sandbox.currentUrl || sandbox.targetUrl}
-                </p>
-              </div>
-              <div className="pt-1 flex items-center justify-center gap-2.5">
-                <Button variant="primary" onClick={() => onWakeSandbox(sandbox.id)}>
-                  <Play className="w-3.5 h-3.5" />
-                  Wake Tab
-                </Button>
-                <Button variant="secondary" onClick={() => onInspect(sandbox.id)}>
-                  <Database className="w-3.5 h-3.5" />
-                  Inspect Data
-                </Button>
-              </div>
-            </div>
-          </div>
+          <SleepingTabView sandbox={sandbox} onWake={onWakeSandbox} onInspect={onInspect} />
         ) : inTauri ? (
           <div className="w-full h-full flex items-center justify-center text-xs text-slate-400 bg-white">
             Loading isolated WebView2 session...
@@ -452,6 +459,21 @@ export function SandboxViewport({
           />
         )}
       </div>
+
+      <VaultPickerMenu
+        menuPos={vaultMenuPos}
+        sandbox={sandbox}
+        globalAccounts={globalAccounts}
+        onClose={() => setVaultMenuPos(null)}
+        onAutoFillAccount={triggerAutoFillCredentials}
+        onCopyOtp={(code) => {
+          navigator.clipboard.writeText(code);
+          setAutoFillNotice('2FA Copied');
+          setTimeout(() => setAutoFillNotice(null), 1800);
+        }}
+        onSaveToGlobalVault={onSaveToGlobalVault}
+        onOpenGlobalVault={onOpenGlobalVault}
+      />
     </section>
   );
 }

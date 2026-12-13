@@ -1,7 +1,7 @@
 import React, {useEffect, useRef, useState} from 'react';
-import {CopyPlus, Eye, EyeOff, Globe} from 'lucide-react';
+import {CopyPlus, Eye, EyeOff, Globe, ShieldCheck} from 'lucide-react';
 import {DEFAULT_DEMO_URL} from '../../config/version';
-import type {CreateSandboxInput, SandboxSummary} from '../../types/sandbox';
+import type {CreateSandboxInput, GlobalGoogleAccount, SandboxSummary} from '../../types/sandbox';
 import {isTauriRuntime} from './TauriBridge';
 import {Button} from '../../components/ui/Button';
 import {Modal} from '../../components/ui/Modal';
@@ -10,6 +10,8 @@ export interface SandboxFormModalProps {
   open: boolean;
   editingSandbox: SandboxSummary | null;
   cloningSandbox?: SandboxSummary | null;
+  prefillGlobalAccount?: GlobalGoogleAccount | null;
+  globalAccounts?: GlobalGoogleAccount[];
   existingNames?: string[];
   title: string;
   submitLabel: string;
@@ -72,6 +74,8 @@ export function SandboxFormModal({
   open,
   editingSandbox,
   cloningSandbox = null,
+  prefillGlobalAccount = null,
+  globalAccounts = [],
   existingNames = [],
   title,
   submitLabel,
@@ -87,6 +91,7 @@ export function SandboxFormModal({
   const [targetUrl, setTargetUrl] = useState(defaultNewUrl);
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [globalAccountId, setGlobalAccountId] = useState('');
   const [group, setGroup] = useState('General');
   const [notes, setNotes] = useState('');
   const [accentColor, setAccentColor] = useState(ACCENT_OPTIONS[0]);
@@ -103,6 +108,7 @@ export function SandboxFormModal({
       setTargetUrl(editingSandbox.targetUrl);
       setUsername(editingSandbox.username);
       setPassword(editingSandbox.password);
+      setGlobalAccountId(editingSandbox.globalAccountId || '');
       setGroup(editingSandbox.group || 'General');
       setNotes(editingSandbox.notes || '');
       setAccentColor(editingSandbox.accentColor || ACCENT_OPTIONS[0]);
@@ -113,17 +119,30 @@ export function SandboxFormModal({
       setTargetUrl(cloningSandbox.targetUrl);
       setUsername('');
       setPassword('');
+      setGlobalAccountId('');
       setGroup(cloningSandbox.group || 'General');
       setNotes(cloningSandbox.notes || '');
       setAccentColor(pickNextAccentColor(cloningSandbox.accentColor));
       setUserAgent(cloningSandbox.userAgent || USER_AGENT_PRESETS[0].value);
       setProxyUrl(cloningSandbox.proxyUrl || '');
       setTimeout(() => usernameInputRef.current?.focus(), 40);
+    } else if (prefillGlobalAccount) {
+      setName(prefillGlobalAccount.label || prefillGlobalAccount.email);
+      setTargetUrl('https://accounts.google.com');
+      setUsername(prefillGlobalAccount.email);
+      setPassword(prefillGlobalAccount.password);
+      setGlobalAccountId(prefillGlobalAccount.id);
+      setGroup('Google Accounts');
+      setNotes(prefillGlobalAccount.notes || '');
+      setAccentColor(ACCENT_OPTIONS[0]);
+      setUserAgent(USER_AGENT_PRESETS[0].value);
+      setProxyUrl('');
     } else {
       setName('');
       setTargetUrl(isTauriRuntime() ? 'https://example.com' : DEFAULT_DEMO_URL);
       setUsername('');
       setPassword('');
+      setGlobalAccountId('');
       setGroup('General');
       setNotes('');
       setAccentColor(ACCENT_OPTIONS[0]);
@@ -132,7 +151,16 @@ export function SandboxFormModal({
     }
     setShowPassword(false);
     setError('');
-  }, [open, editingSandbox, cloningSandbox]);
+  }, [open, editingSandbox, cloningSandbox, prefillGlobalAccount]);
+
+  const handleSelectGlobalAccount = (nextId: string) => {
+    setGlobalAccountId(nextId);
+    const found = globalAccounts.find((a) => a.id === nextId);
+    if (found) {
+      setUsername(found.email);
+      if (found.password) setPassword(found.password);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -167,6 +195,7 @@ export function SandboxFormModal({
           accentColor,
           userAgent,
           proxyUrl: trimmedProxy,
+          globalAccountId,
         },
         editingSandbox?.id
       );
@@ -247,6 +276,27 @@ export function SandboxFormModal({
             className={`${INPUT_CLASS} font-mono`}
           />
         </div>
+
+        {globalAccounts.length > 0 && (
+          <div>
+            <label className="flex items-center gap-1.5 text-[11px] font-medium text-slate-600 mb-1">
+              <ShieldCheck className="w-3.5 h-3.5 text-blue-600" />
+              Link Global Google Account (Shared Vault, Isolated Cookies)
+            </label>
+            <select
+              value={globalAccountId}
+              onChange={(e) => handleSelectGlobalAccount(e.target.value)}
+              className={INPUT_CLASS}
+            >
+              <option value="">None (use sandbox-local credentials below)</option>
+              {globalAccounts.map((acct) => (
+                <option key={acct.id} value={acct.id}>
+                  {acct.label} ({acct.email})
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>

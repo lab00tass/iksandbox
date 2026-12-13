@@ -3,6 +3,7 @@ import path from 'node:path';
 import express from 'express';
 import {parseSetCookieHeader} from './server/cookieJar.ts';
 import {createDemoPortalRouter} from './server/demoPortal.ts';
+import {GlobalVaultStore} from './server/globalVaultStore.ts';
 import {createProxyRouter} from './server/proxyEngine.ts';
 import {SandboxStore} from './server/sandboxStore.ts';
 
@@ -12,6 +13,7 @@ const isProduction = process.env.NODE_ENV === 'production';
 async function startServer(): Promise<void> {
   const app = express();
   const store = new SandboxStore();
+  const vaultStore = new GlobalVaultStore();
 
   // Mount isolated proxy and built-in demo portal BEFORE global body parsers so raw proxy bodies stream cleanly
   app.use('/proxy', createProxyRouter(store, PORT));
@@ -39,6 +41,7 @@ async function startServer(): Promise<void> {
       notes: typeof body.notes === 'string' ? body.notes : '',
       userAgent: typeof body.userAgent === 'string' ? body.userAgent : '',
       proxyUrl: typeof body.proxyUrl === 'string' ? body.proxyUrl : '',
+      globalAccountId: typeof body.globalAccountId === 'string' ? body.globalAccountId : '',
       accentColor: typeof body.accentColor === 'string' ? body.accentColor : undefined,
       group: typeof body.group === 'string' ? body.group : 'General',
     });
@@ -128,6 +131,29 @@ async function startServer(): Promise<void> {
   api.delete('/sandboxes/:id/cache', (req, res) => {
     store.clearCache(req.params.id);
     res.json({cleared: true});
+  });
+
+  // Global Google & Passkey Vault routes
+  api.get('/global-vault', (_req, res) => {
+    res.json({accounts: vaultStore.listAccounts()});
+  });
+
+  api.post('/global-vault', (req, res) => {
+    try {
+      const saved = vaultStore.saveAccount(req.body || {});
+      res.status(201).json({account: saved});
+    } catch (err) {
+      res.status(400).json({error: err instanceof Error ? err.message : 'Invalid account'});
+    }
+  });
+
+  api.delete('/global-vault/:id', (req, res) => {
+    const deleted = vaultStore.deleteAccount(req.params.id);
+    if (!deleted) {
+      res.status(404).json({error: 'Global account not found'});
+      return;
+    }
+    res.json({deleted: true, id: req.params.id});
   });
 
   app.use('/api', api);

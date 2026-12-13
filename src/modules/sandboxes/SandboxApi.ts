@@ -19,7 +19,7 @@ import {
 } from './TauriBridge';
 
 const DEFAULT_UA =
-  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36';
 
 export async function fetchSandboxes(): Promise<SandboxSummary[]> {
   if (isTauriRuntime()) {
@@ -71,6 +71,7 @@ export async function createSandboxApi(input: CreateSandboxInput): Promise<Sandb
       notes: input.notes.trim(),
       userAgent: input.userAgent?.trim() || DEFAULT_UA,
       proxyUrl: normalizedProxy,
+      globalAccountId: (input.globalAccountId || '').trim(),
       accentColor: input.accentColor || '#2563EB',
       group: input.group.trim() || 'General',
       createdAt: now,

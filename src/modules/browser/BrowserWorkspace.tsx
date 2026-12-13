@@ -1,12 +1,13 @@
 import {AppWindow, Plus} from 'lucide-react';
 import type {Translations} from '../../config/i18n';
-import type {SandboxSummary} from '../../types/sandbox';
+import type {GlobalGoogleAccount, SandboxSummary} from '../../types/sandbox';
 import {Button} from '../../components/ui/Button';
 import {EmptyState} from '../../components/ui/EmptyState';
 import {SandboxViewport} from './SandboxViewport';
 
 export interface BrowserWorkspaceProps {
   sandboxes: SandboxSummary[];
+  globalAccounts: GlobalGoogleAccount[];
   openSandboxIds: string[];
   activeSandboxId: string | null;
   sleepingSandboxIds: string[];
@@ -22,10 +23,14 @@ export interface BrowserWorkspaceProps {
   onNewSandbox: () => void;
   onUrlUpdated: (id: string, newUrl: string) => void;
   onRefreshSandboxes: () => void;
+  onSaveToGlobalVault: (email: string, password: string, label: string) => void;
+  onOpenGlobalVault: () => void;
+  onMenuOpenChange: (open: boolean) => void;
 }
 
 export function BrowserWorkspace({
   sandboxes,
+  globalAccounts,
   openSandboxIds,
   activeSandboxId,
   sleepingSandboxIds,
@@ -41,6 +46,9 @@ export function BrowserWorkspace({
   onNewSandbox,
   onUrlUpdated,
   onRefreshSandboxes,
+  onSaveToGlobalVault,
+  onOpenGlobalVault,
+  onMenuOpenChange,
 }: BrowserWorkspaceProps) {
   const openSandboxes = sandboxes.filter((s) => openSandboxIds.includes(s.id));
   const activeSandbox =
@@ -82,6 +90,7 @@ export function BrowserWorkspace({
       <SandboxViewport
         key={activeSandbox.id}
         sandbox={activeSandbox}
+        globalAccounts={globalAccounts}
         copy={copy}
         overlayActive={overlayActive}
         isSleeping={sleepingSandboxIds.includes(activeSandbox.id)}
@@ -92,6 +101,9 @@ export function BrowserWorkspace({
         onWakeSandbox={onWakeSandbox}
         onUrlUpdated={onUrlUpdated}
         onRefreshSandboxes={onRefreshSandboxes}
+        onSaveToGlobalVault={onSaveToGlobalVault}
+        onOpenGlobalVault={onOpenGlobalVault}
+        onMenuOpenChange={onMenuOpenChange}
       />
     </div>
   );

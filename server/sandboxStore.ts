@@ -187,6 +187,7 @@ export class SandboxStore {
       notes: (input.notes || '').trim(),
       userAgent: (input.userAgent || '').trim() || DEFAULT_USER_AGENT,
       proxyUrl: normalizeProxyInput(input.proxyUrl),
+      globalAccountId: (input.globalAccountId || '').trim(),
       accentColor: input.accentColor || ACCENT_PALETTE[existingCount % ACCENT_PALETTE.length],
       group: (input.group || 'General').trim() || 'General',
       createdAt: now,
@@ -219,6 +220,10 @@ export class SandboxStore {
       targetUrl: patch.targetUrl !== undefined ? normalizeUrlInput(patch.targetUrl) : existing.targetUrl,
       currentUrl: patch.currentUrl !== undefined ? normalizeUrlInput(patch.currentUrl) : existing.currentUrl,
       proxyUrl: patch.proxyUrl !== undefined ? normalizeProxyInput(patch.proxyUrl) : existing.proxyUrl || '',
+      globalAccountId:
+        patch.globalAccountId !== undefined
+          ? patch.globalAccountId.trim()
+          : existing.globalAccountId || '',
     };
     this.saveProfile(updated);
     return updated;
